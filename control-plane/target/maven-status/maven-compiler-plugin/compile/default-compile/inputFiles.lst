@@ -1,5 +1,10 @@
 /Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/cir/CIRNormalizer.java
 /Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/cir/CanonicalMessage.java
+/Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/lifecycle/CanaryTrafficManager.java
+/Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/lifecycle/GitOpsSyncService.java
+/Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/lifecycle/PromotionConflictException.java
+/Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/lifecycle/SessionRouter.java
+/Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/lifecycle/VerificationGate.java
 /Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/orchestration/activity/PythonWorkerActivity.java
 /Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/orchestration/cache/TieredPrefixCache.java
 /Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/orchestration/compaction/ContextCompactor.java
