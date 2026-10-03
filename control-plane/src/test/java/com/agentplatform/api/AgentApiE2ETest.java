@@ -120,4 +120,55 @@ class AgentApiE2ETest {
         String resolved = claimCheck.resolvePayload(largeRef);
         assertThat(resolved).isEqualTo(largeContent);
     }
+
+    @Test
+    void shouldDeployToDevAndQueryDeploymentStatus() throws Exception {
+        String yaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: support-bot
+              version: "1.0.1"
+              baseVersion: "1.0.0"
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            steps:
+              - id: step-1
+                modelClass: default
+            """;
+
+        // 1. Deploy to Dev branch
+        mockMvc.perform(post("/v1/agents/support-bot/dev")
+                .param("branch", "feature/fast-bot")
+                .contentType(MediaType.TEXT_PLAIN)
+                .content(yaml))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("DEPLOYED_TO_DEV"))
+            .andExpect(jsonPath("$.branch").value("feature/fast-bot"));
+
+        // 2. Query deployments status
+        mockMvc.perform(get("/v1/agents/support-bot/deployments"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.agentName").value("support-bot"));
+    }
+
+    @Test
+    void shouldSyncGitPushWebhook() throws Exception {
+        String webhookJson = """
+            {
+              "ref": "refs/heads/main",
+              "after": "c0ffee1234567890abcdef"
+            }
+            """;
+
+        mockMvc.perform(post("/v1/git/webhook")
+                .param("agentName", "support-bot")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(webhookJson))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("PROD_HEAD_SYNCED"))
+            .andExpect(jsonPath("$.commitSha").value("c0ffee1234567890abcdef"));
+    }
 }

@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -159,6 +160,122 @@ public class AgentApiController {
                 "error", "PROMOTION_CONFLICT",
                 "message", e.getMessage()
             ));
+        }
+    }
+
+    /**
+     * Deploy Spec to Dev Branch.
+     */
+    @PostMapping("/agents/{name}/dev")
+    public ResponseEntity<?> deployToDev(
+        @PathVariable("name") String agentName,
+        @RequestParam("branch") String branchName,
+        @RequestBody String yamlContent
+    ) {
+        try {
+            AgentSpec spec = com.agentplatform.spec.parser.SpecParser.parseYaml(yamlContent);
+            gitopsService.deployToDev(branchName, spec);
+            return ResponseEntity.ok(Map.of(
+                "status", "DEPLOYED_TO_DEV",
+                "agentName", agentName,
+                "branch", branchName,
+                "version", spec.metadata().version(),
+                "baseVersion", spec.metadata().baseVersion() != null ? spec.metadata().baseVersion() : "none"
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                "error", "SPEC_PARSING_FAILED",
+                "message", e.getMessage() != null ? e.getMessage() : "Invalid YAML"
+            ));
+        }
+    }
+
+    /**
+     * Rebase Dev Branch against current Prod Head.
+     */
+    @PostMapping("/agents/{name}/rebase")
+    public ResponseEntity<?> rebaseDevBranch(
+        @PathVariable("name") String agentName,
+        @RequestParam("branch") String branchName
+    ) {
+        try {
+            AgentSpec rebased = gitopsService.rebaseDevBranch(agentName, branchName);
+            return ResponseEntity.ok(Map.of(
+                "status", "REBASED",
+                "agentName", agentName,
+                "branch", branchName,
+                "version", rebased.metadata().version(),
+                "newBaseVersion", rebased.metadata().baseVersion() != null ? rebased.metadata().baseVersion() : ""
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                "error", "REBASE_FAILED",
+                "message", e.getMessage() != null ? e.getMessage() : "Rebase failed"
+            ));
+        }
+    }
+
+    /**
+     * Query Deployment Status for an Agent (Prod Head and active status).
+     */
+    @GetMapping("/agents/{name}/deployments")
+    public ResponseEntity<?> getDeployments(@PathVariable("name") String agentName) {
+        Optional<GitOpsSyncService.ProdHead> prod = gitopsService.getProdHead(agentName);
+        Map<String, Object> response = new java.util.HashMap<>();
+        response.put("agentName", agentName);
+        if (prod.isPresent()) {
+            response.put("prodHead", Map.of(
+                "version", prod.get().currentVersion(),
+                "commitSha", prod.get().commitSha(),
+                "deployedAt", prod.get().deployedAt().toString()
+            ));
+        } else {
+            response.put("prodHead", null);
+        }
+        return ResponseEntity.ok(response);
+    }
+
+    public record GitHubWebhookPayload(
+        String ref,
+        String after,
+        @Nullable String yamlContent
+    ) {}
+
+    /**
+     * GitOps Webhook Endpoint: Ingests GitHub/Git push events.
+     */
+    @PostMapping("/git/webhook")
+    public ResponseEntity<?> handleGitWebhook(
+        @RequestParam("agentName") String agentName,
+        @RequestBody GitHubWebhookPayload payload
+    ) {
+        String ref = payload.ref();
+        String commitSha = payload.after();
+        String branch = ref.startsWith("refs/heads/") ? ref.substring("refs/heads/".length()) : ref;
+
+        if ("main".equalsIgnoreCase(branch) || "master".equalsIgnoreCase(branch)) {
+            gitopsService.setProdHead(agentName, "git-" + commitSha.substring(0, Math.min(7, commitSha.length())), commitSha);
+            return ResponseEntity.ok(Map.of(
+                "status", "PROD_HEAD_SYNCED",
+                "branch", branch,
+                "commitSha", commitSha
+            ));
+        } else {
+            if (payload.yamlContent() != null) {
+                try {
+                    AgentSpec spec = com.agentplatform.spec.parser.SpecParser.parseYaml(payload.yamlContent());
+                    gitopsService.deployToDev(branch, spec);
+                    return ResponseEntity.ok(Map.of(
+                        "status", "DEV_BRANCH_SYNCED",
+                        "branch", branch,
+                        "commitSha", commitSha,
+                        "version", spec.metadata().version()
+                    ));
+                } catch (Exception e) {
+                    return ResponseEntity.badRequest().body(Map.of("error", e.getMessage() != null ? e.getMessage() : "Invalid spec"));
+                }
+            }
+            return ResponseEntity.ok(Map.of("status", "BRANCH_UPDATED", "branch", branch, "commitSha", commitSha));
         }
     }
 }
