@@ -11,12 +11,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf 
 RUN groupadd -g 1001 appgroup && \
     useradd -u 1001 -g appgroup -m -s /bin/bash appuser
 
-# Dependency caching
-COPY pyproject.toml .
-RUN uv pip install --system -e .
-
-# Copy source code
+# Copy project configuration, docs, and source code
+COPY pyproject.toml README.md ./
 COPY src/ ./src/
+
 RUN uv pip install --system -e .
 
 RUN chown -R appuser:appgroup /app
