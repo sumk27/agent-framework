@@ -7,7 +7,7 @@
     {
       "phase": 1,
       "name": "Core Foundation: Spec-Driven Java 25 Domain Records, YAML Parser & CIR Message Normalizer",
-      "status": "pending",
+      "status": "completed",
       "deliverables": [
         "control-plane/pom.xml",
         "control-plane/src/main/java/com/agentplatform/spec/model/",
@@ -19,7 +19,7 @@
     {
       "phase": 2,
       "name": "Security & Auth: Singleflight Token Broker, RBAC & AgentSAST Analyzer",
-      "status": "pending",
+      "status": "completed",
       "deliverables": [
         "control-plane/src/main/java/com/agentplatform/security/tokenbroker/TokenBroker.java",
         "control-plane/src/main/java/com/agentplatform/security/rbac/RBACManager.java",
@@ -30,7 +30,7 @@
     {
       "phase": 3,
       "name": "Python AI Worker: User Python Tool Sandbox & MCP Client with Token Injection",
-      "status": "pending",
+      "status": "completed",
       "deliverables": [
         "python-worker/pyproject.toml",
         "python-worker/src/agent_worker/tool_loader.py",
@@ -43,7 +43,7 @@
     {
       "phase": 4,
       "name": "Hybrid Orchestrator: Temporal Java SDK Workflows & LangGraph Activity Dispatch",
-      "status": "pending",
+      "status": "completed",
       "deliverables": [
         "control-plane/src/main/java/com/agentplatform/orchestration/AgentWorkflow.java",
         "control-plane/src/main/java/com/agentplatform/orchestration/AgentWorkflowImpl.java",
@@ -55,7 +55,7 @@
     {
       "phase": 5,
       "name": "Verification Gate, GitOps Concurrency & Canary Session Router",
-      "status": "pending",
+      "status": "completed",
       "deliverables": [
         "control-plane/src/main/java/com/agentplatform/lifecycle/VerificationGate.java",
         "control-plane/src/main/java/com/agentplatform/lifecycle/GitOpsSyncService.java",
@@ -67,7 +67,7 @@
     {
       "phase": 6,
       "name": "DynamoDB Single-Table Persistence, Telemetry & Instant REST/SSE Gateway",
-      "status": "pending",
+      "status": "completed",
       "deliverables": [
         "control-plane/src/main/java/com/agentplatform/repository/AgentRepository.java",
         "control-plane/src/main/java/com/agentplatform/repository/dynamo/DynamoAgentRepository.java",
