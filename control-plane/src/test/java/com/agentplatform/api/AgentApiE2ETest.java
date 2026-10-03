@@ -275,4 +275,78 @@ class AgentApiE2ETest {
         mockMvc.perform(get("/v1/runs/" + runId + "/events"))
             .andExpect(status().isOk());
     }
+
+    @Test
+    void shouldSyncRAGPipelineWithDeltaAdditionsAndEnforceRBACSearch() throws Exception {
+        // 1. Sync Delta Pipeline
+        String syncJson = """
+            {
+              "pipelineId": "company-policies",
+              "usecase": "markdown",
+              "tenantId": "test-tenant",
+              "documents": [
+                {
+                  "documentId": "doc-refund-policy",
+                  "content": "# Refund Policy\\n\\nEligible refunds are processed in 5 business days.",
+                  "classification": "PUBLIC"
+                },
+                {
+                  "documentId": "doc-board-secrets",
+                  "content": "# Board Secrets\\n\\nSecret M&A acquisition target is Project Titan.",
+                  "classification": "CONFIDENTIAL",
+                  "ownerGroup": "board-execs",
+                  "allowedGroups": ["board-execs"]
+                }
+              ]
+            }
+            """;
+
+        mockMvc.perform(post("/v1/rag/sync")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(syncJson))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.processedDocuments").value(2))
+            .andExpect(jsonPath("$.addedChunks").isNumber());
+
+        // 2. Immediate re-sync -> verifies delta skip!
+        mockMvc.perform(post("/v1/rag/sync")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(syncJson))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.unchangedDocumentsSkipped").value(2))
+            .andExpect(jsonPath("$.processedDocuments").value(0))
+            .andExpect(jsonPath("$.addedChunks").value(0));
+
+        // 3. Search as unauthorized user
+        String searchUnauthorized = """
+            {
+              "query": "Project Titan acquisition target",
+              "tenantId": "test-tenant",
+              "userId": "intern_bob",
+              "groups": ["all-employees"]
+            }
+            """;
+
+        mockMvc.perform(post("/v1/rag/search")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(searchUnauthorized))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[?(@.documentId == 'doc-board-secrets')]").doesNotExist());
+
+        // 4. Search as authorized board executive
+        String searchAuthorized = """
+            {
+              "query": "Project Titan acquisition target",
+              "tenantId": "test-tenant",
+              "userId": "exec_alice",
+              "groups": ["board-execs"]
+            }
+            """;
+
+        mockMvc.perform(post("/v1/rag/search")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(searchAuthorized))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[?(@.documentId == 'doc-board-secrets')]").exists());
+    }
 }

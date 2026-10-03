@@ -65,4 +65,27 @@ public class Application {
     public OpenTelemetryGenAIService openTelemetryGenAIService() {
         return new OpenTelemetryGenAIService();
     }
+
+    @Bean
+    public com.agentplatform.rag.retrieval.VectorStore vectorStore() {
+        return new com.agentplatform.rag.retrieval.InMemoryVectorStore();
+    }
+
+    @Bean
+    public com.agentplatform.rag.retrieval.LexicalStore lexicalStore() {
+        return new com.agentplatform.rag.retrieval.InMemoryLexicalStore();
+    }
+
+    @Bean
+    public com.agentplatform.rag.pipeline.DeltaStateStore deltaStateStore() {
+        return new com.agentplatform.rag.pipeline.InMemoryDeltaStateStore();
+    }
+
+    @Bean
+    public com.agentplatform.rag.retrieval.HybridRAGSearchEngine hybridRAGSearchEngine(
+        com.agentplatform.rag.retrieval.VectorStore vectorStore,
+        com.agentplatform.rag.retrieval.LexicalStore lexicalStore
+    ) {
+        return new com.agentplatform.rag.retrieval.HybridRAGSearchEngine(vectorStore, lexicalStore);
+    }
 }
