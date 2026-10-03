@@ -115,8 +115,15 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <version>${spring.boot.version}</version>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>repackage</goal>
+                        </goals>
+                    </execution>
+                </executions>
                 <configuration>
-                    <mainClass>com.agentplatform.ControlPlaneApplication</mainClass>
+                    <mainClass>com.agentplatform.Application</mainClass>
                 </configuration>
             </plugin>
         </plugins>
