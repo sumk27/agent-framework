@@ -51,10 +51,12 @@ tools:
   local:
     - name: calculate_vat
       entrypoint: "tools/refund.py:calculate_vat"
+      healthCheckEntrypoint: "tools/refund.py:health_check"
       description: "Calculates European VAT based on country code"
       requireApproval: false
     - name: process_refund
       entrypoint: "tools/refund.py:process_refund"
+      healthCheckEntrypoint: "tools/refund.py:health_check"
       description: "Initiates financial refund for customer order"
       requireApproval: true # Triggers Human-in-the-Loop approval gate!
     - name: lookup_order
@@ -68,6 +70,8 @@ tools:
       scope: group
       transport: sse
       url: "https://mcp.zendesk.internal/rpc"
+      healthCheckPath: "/health"
+      requireAuthForHealth: true
       requiredScopes: ["tickets:read", "tickets:write"]
 
 verification:

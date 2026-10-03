@@ -66,3 +66,87 @@ async def test_mcp_client_triggers_auth_challenge_on_401():
         assert exc_info.value.mcp_name == "google-drive-mcp"
         assert "https://auth.google.com/oauth2" in exc_info.value.auth_url
         assert "drive.readonly" in exc_info.value.required_scopes
+
+
+@pytest.mark.asyncio
+async def test_mcp_client_health_check_unauthenticated_success():
+    client = MCPClient("search-mcp", transport="http", url="https://mcp.internal/rpc")
+
+    mock_response = httpx.Response(
+        200,
+        headers={"content-type": "application/json"},
+        json={"status": "SERVING", "version": "1.0.0"},
+        request=httpx.Request("GET", "https://mcp.internal/health")
+    )
+
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+        mock_get.return_value = mock_response
+
+        res = await client.check_health(health_path="/health")
+
+        assert res["healthy"] is True
+        assert res["statusCode"] == 200
+        assert res["name"] == "search-mcp"
+        assert res["details"]["status"] == "SERVING"
+
+        # Verify no Authorization header when unauthenticated
+        call_kwargs = mock_get.call_args.kwargs
+        assert "Authorization" not in call_kwargs["headers"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_client_health_check_authenticated_success():
+    client = MCPClient("zendesk-mcp", transport="http", url="https://mcp.zendesk.internal/rpc")
+
+    mock_response = httpx.Response(
+        200,
+        headers={"content-type": "application/json"},
+        json={"status": "UP", "toolsReady": 5},
+        request=httpx.Request("GET", "https://mcp.zendesk.internal/health")
+    )
+
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+        mock_get.return_value = mock_response
+
+        res = await client.check_health(
+            health_path="/health",
+            auth_token="internal-system-token-xyz"
+        )
+
+        assert res["healthy"] is True
+        assert res["statusCode"] == 200
+
+        # Verify Authorization header with Bearer token
+        call_kwargs = mock_get.call_args.kwargs
+        assert call_kwargs["headers"]["Authorization"] == "Bearer internal-system-token-xyz"
+
+
+@pytest.mark.asyncio
+async def test_mcp_client_health_check_401_failure():
+    client = MCPClient("secure-mcp", transport="http", url="https://mcp.secure.internal/rpc")
+
+    mock_response = httpx.Response(
+        401,
+        headers={"content-type": "application/json"},
+        json={"error": "Unauthorized"},
+        request=httpx.Request("GET", "https://mcp.secure.internal/health")
+    )
+
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+        mock_get.return_value = mock_response
+
+        res = await client.check_health(health_path="/health")
+
+        assert res["healthy"] is False
+        assert res["statusCode"] == 401
+        assert "Authentication required" in res["error"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_client_health_check_stdio():
+    client = MCPClient("local-cli", transport="stdio", command="python -m tool")
+    res = await client.check_health()
+    assert res["healthy"] is True
+    assert res["statusCode"] == 200
+    assert res["transport"] == "stdio"
+

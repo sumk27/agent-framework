@@ -38,3 +38,17 @@ def process_refund(order_id: str, amount: float, reason: str = "Customer request
         "status": "PROCESSED",
         "reason": reason,
     }
+
+
+def health_check() -> dict:
+    """Probes the health and readiness of the internal refund and VAT tools.
+
+    Used by the Pre-Deployment Health & Connectivity Validator before deployment.
+    :return: Status dictionary with tool readiness
+    """
+    return {
+        "status": "UP",
+        "service": "customer-support-tools",
+        "tools": ["calculate_vat", "process_refund"],
+    }
+

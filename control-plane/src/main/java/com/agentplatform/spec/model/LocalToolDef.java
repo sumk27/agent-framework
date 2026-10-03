@@ -26,7 +26,11 @@ public record LocalToolDef(
     boolean requireApproval,
     
     @JsonProperty("timeoutSeconds")
-    int timeoutSeconds
+    int timeoutSeconds,
+
+    @JsonProperty("healthCheckEntrypoint")
+    @org.jspecify.annotations.Nullable
+    String healthCheckEntrypoint
 ) {
     public LocalToolDef {
         parametersSchema = parametersSchema == null ? Map.of() : Map.copyOf(parametersSchema);

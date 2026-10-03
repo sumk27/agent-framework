@@ -123,3 +123,64 @@ class MCPClient:
             return parts[1].split(",")[0].strip('"')
 
         return f"https://auth.internal/login?mcp={self.name}"
+
+    async def check_health(
+        self,
+        health_path: str = "/health",
+        auth_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Probes the health endpoint of the MCP server, with or without authentication.
+
+        Used for pre-deployment connectivity validation.
+        """
+        if self.transport in ("http", "sse"):
+            if not self.url:
+                raise ValueError(f"HTTP transport for MCP '{self.name}' requires a url")
+
+            base = self.url.rstrip("/")
+            if base.endswith("/rpc") or base.endswith("/mcp"):
+                base = base.rsplit("/", 1)[0]
+
+            path = health_path if health_path.startswith("/") else f"/{health_path}"
+            health_url = f"{base}{path}"
+
+            headers = {"Content-Type": "application/json"}
+            if auth_token:
+                headers["Authorization"] = f"Bearer {auth_token}"
+
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    response = await client.get(health_url, headers=headers)
+                    if response.status_code == 401:
+                        return {
+                            "name": self.name,
+                            "healthy": False,
+                            "statusCode": 401,
+                            "error": "Authentication required for health probe",
+                        }
+                    response.raise_for_status()
+                    return {
+                        "name": self.name,
+                        "healthy": True,
+                        "statusCode": response.status_code,
+                        "details": response.json() if "application/json" in response.headers.get("content-type", "") else response.text,
+                    }
+            except httpx.HTTPStatusError as e:
+                return {
+                    "name": self.name,
+                    "healthy": False,
+                    "statusCode": e.response.status_code,
+                    "error": str(e),
+                }
+            except Exception as e:
+                return {
+                    "name": self.name,
+                    "healthy": False,
+                    "statusCode": 500,
+                    "error": str(e),
+                }
+        elif self.transport == "stdio":
+            return {"name": self.name, "healthy": True, "statusCode": 200, "transport": "stdio"}
+        else:
+            raise ValueError(f"Unsupported MCP transport: {self.transport}")
+

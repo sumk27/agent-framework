@@ -1,6 +1,7 @@
 package com.agentplatform.api;
 
 import com.agentplatform.lifecycle.GitOpsSyncService;
+import com.agentplatform.lifecycle.PreDeploymentHealthValidationException;
 import com.agentplatform.lifecycle.PromotionConflictException;
 import com.agentplatform.lifecycle.SessionRouter;
 import com.agentplatform.repository.AgentRepository;
@@ -154,6 +155,12 @@ public class AgentApiController {
                 "agentName", newHead.agentName(),
                 "version", newHead.currentVersion(),
                 "deployedAt", newHead.deployedAt().toString()
+            ));
+        } catch (PreDeploymentHealthValidationException e) {
+            return ResponseEntity.status(HttpStatus.FAILED_DEPENDENCY).body(Map.of(
+                "error", "PRE_DEPLOYMENT_HEALTH_CHECK_FAILED",
+                "message", e.getMessage(),
+                "report", e.report()
             ));
         } catch (PromotionConflictException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(

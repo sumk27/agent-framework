@@ -22,12 +22,19 @@ public record MCPDef(
     List<String> requiredScopes,
     
     @JsonProperty("requireApproval")
-    boolean requireApproval
+    boolean requireApproval,
+
+    @JsonProperty("healthCheckPath")
+    String healthCheckPath,
+
+    @JsonProperty("requireAuthForHealth")
+    boolean requireAuthForHealth
 ) {
     public MCPDef {
         scope = (scope == null || scope.isBlank()) ? "global" : scope.toLowerCase();
         transport = (transport == null || transport.isBlank()) ? "stdio" : transport.toLowerCase();
         env = env == null ? Map.of() : Map.copyOf(env);
         requiredScopes = requiredScopes == null ? List.of() : List.copyOf(requiredScopes);
+        healthCheckPath = (healthCheckPath == null || healthCheckPath.isBlank()) ? "/health" : healthCheckPath;
     }
 }

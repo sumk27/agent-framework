@@ -1,6 +1,7 @@
 package com.agentplatform.lifecycle;
 
 import com.agentplatform.spec.model.AgentSpec;
+import org.jspecify.annotations.Nullable;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
@@ -23,6 +24,21 @@ public class GitOpsSyncService {
 
     private final Map<String, ProdHead> prodHeads = new ConcurrentHashMap<>();
     private final Map<String, Map<String, AgentSpec>> devBranches = new ConcurrentHashMap<>();
+    private final @Nullable PreDeploymentHealthValidator healthValidator;
+    private final String defaultTenantId;
+
+    public GitOpsSyncService() {
+        this(null, "default-tenant");
+    }
+
+    public GitOpsSyncService(@Nullable PreDeploymentHealthValidator healthValidator) {
+        this(healthValidator, "default-tenant");
+    }
+
+    public GitOpsSyncService(@Nullable PreDeploymentHealthValidator healthValidator, String defaultTenantId) {
+        this.healthValidator = healthValidator;
+        this.defaultTenantId = defaultTenantId;
+    }
 
     /**
      * Initializes or sets the active production version head.
@@ -75,6 +91,21 @@ public class GitOpsSyncService {
                     "You must rebase production changes into your dev branch, re-test in dev, and try again.",
                     currentProd.currentVersion(), currentProd.deployedAt(), branchName, candidateBase
                 ));
+            }
+        }
+
+        // Enforce pre-deployment health and connectivity validation
+        if (healthValidator != null) {
+            PreDeploymentHealthValidator.HealthValidationReport report =
+                healthValidator.validateAll(devSpec, defaultTenantId);
+            if (!report.allHealthy()) {
+                throw new PreDeploymentHealthValidationException(
+                    String.format(
+                        "Pre-deployment health validation failed for agent '%s' on branch '%s': %d of %d tools unhealthy",
+                        agentName, branchName, (report.totalProbed() - report.healthyCount()), report.totalProbed()
+                    ),
+                    report
+                );
             }
         }
 
