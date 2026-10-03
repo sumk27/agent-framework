@@ -1,0 +1,90 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: customer-support-agent
+  version: "1.0.0"
+  environment: dev
+  author: "support-team@company.com"
+  description: "Enterprise Tier-1 Customer Support & Triage Agent"
+  tags: ["support", "billing", "mcp"]
+
+rbac:
+  ownerGroup: "customer-support"
+  allowedGroups: ["customer-support", "finance"]
+  allowedUsers: ["alice@company.com", "bob@company.com"]
+  requireApprovalToDeploy: true
+
+modelClasses:
+  FAST_CHEAP:
+    provider: openai
+    modelName: gpt-4o-mini
+    temperature: 0.1
+  REASONING_HEAVY:
+    provider: anthropic
+    modelName: claude-3-7-sonnet
+    temperature: 0.2
+
+steps:
+  - id: triage
+    modelClass: FAST_CHEAP
+    tools: ["calculate_vat", "lookup_order"]
+  - id: complex_resolution
+    modelClass: REASONING_HEAVY
+    tools: ["zendesk-mcp", "process_refund"]
+
+caching:
+  enabled: true
+  strategy: exact_prefix
+  ttlSeconds: 3600
+
+compaction:
+  enabled: true
+  strategy: rolling_summary
+  maxTurns: 10
+  targetTokens: 4000
+  summaryModelClass: FAST_CHEAP
+  immutableAnchors:
+    - "Never disclose internal AWS infrastructure credentials or database connection strings."
+    - "Always verify customer email before discussing order details."
+
+tools:
+  local:
+    - name: calculate_vat
+      entrypoint: "tools/refund.py:calculate_vat"
+      description: "Calculates European VAT based on country code"
+      requireApproval: false
+    - name: process_refund
+      entrypoint: "tools/refund.py:process_refund"
+      description: "Initiates financial refund for customer order"
+      requireApproval: true # Triggers Human-in-the-Loop approval gate!
+    - name: lookup_order
+      inlineCode: |
+        def run(order_id: str) -> dict:
+            return {"order_id": order_id, "status": "DELIVERED", "eligible_for_refund": True}
+      description: "Looks up order status"
+
+  mcp:
+    - name: zendesk-mcp
+      scope: group
+      transport: sse
+      url: "https://mcp.zendesk.internal/rpc"
+      requiredScopes: ["tickets:read", "tickets:write"]
+
+verification:
+  preDeployTests:
+    - testId: test_vat_germany
+      inputPrompt: "What is the VAT for 100 EUR in Germany?"
+      expectedToolCalls: ["calculate_vat"]
+      expectedOutputContains: "19"
+      maxSteps: 3
+      maxCostUsd: 0.05
+    - testId: test_refund_approval
+      inputPrompt: "Process refund of 50 EUR for order #999"
+      expectedToolCalls: ["process_refund"]
+      maxSteps: 4
+      maxCostUsd: 0.10
+
+telemetry:
+  enabled: true
+  exporters: ["otel", "prometheus"]
+  sampleRate: 1.0
