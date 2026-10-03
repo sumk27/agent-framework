@@ -68,3 +68,24 @@ def slow_fn(sec: int) -> str:
     
     assert result.success is False
     assert "timed out" in result.error
+
+
+@pytest.mark.asyncio
+async def test_example_customer_support_tools():
+    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../examples/customer-support"))
+    vat_tool = ToolLoader.load_from_entrypoint("calculate_vat", "tools/refund.py:calculate_vat", base_dir=base_dir)
+    refund_tool = ToolLoader.load_from_entrypoint("process_refund", "tools/refund.py:process_refund", base_dir=base_dir)
+
+    assert vat_tool.name == "calculate_vat"
+    assert refund_tool.name == "process_refund"
+
+    vat_res = await ToolSandbox.execute(vat_tool, {"amount": 100.0, "country": "DE"})
+    assert vat_res.success is True
+    assert vat_res.output == 19.0
+
+    ref_res = await ToolSandbox.execute(refund_tool, {"order_id": "ORD-999", "amount": 50.0})
+    assert ref_res.success is True
+    assert ref_res.output["status"] == "PROCESSED"
+    assert ref_res.output["order_id"] == "ORD-999"
+    assert ref_res.output["amount_refunded"] == 50.0
+

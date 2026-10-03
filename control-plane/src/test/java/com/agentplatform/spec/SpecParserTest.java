@@ -272,4 +272,17 @@ class SpecParserTest {
         assertThat(unpacked.files()).containsKey("tools/tax.py");
         assertThat(new File(unpackDir, "tools/tax.py")).exists();
     }
+
+    @Test
+    void shouldParseCustomerSupportExampleYaml() throws Exception {
+        Path examplePath = Path.of("../examples/customer-support/agent.yaml");
+        if (java.nio.file.Files.exists(examplePath)) {
+            String content = java.nio.file.Files.readString(examplePath);
+            AgentSpec spec = SpecParser.parseYaml(content);
+            assertThat(spec.metadata().name()).isEqualTo("customer-support-agent");
+            assertThat(spec.tools().local()).hasSize(3);
+            assertThat(spec.tools().mcp()).hasSize(1);
+            assertThat(spec.verification().preDeployTests()).hasSize(2);
+        }
+    }
 }
