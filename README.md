@@ -222,9 +222,11 @@ tools:
   local:
     - name: calculate_vat
       entrypoint: "tools/refund.py:calculate_vat"
+      healthCheckEntrypoint: "tools/refund.py:health_check"
       description: "Calculates European VAT based on country code"
     - name: process_refund
       entrypoint: "tools/refund.py:process_refund"
+      healthCheckEntrypoint: "tools/refund.py:health_check"
       description: "Initiates financial refund for customer order"
       requireApproval: true # Triggers Temporal Human-in-the-Loop approval signal
 
@@ -233,6 +235,8 @@ tools:
       scope: group
       transport: sse
       url: "https://mcp.zendesk.internal/rpc"
+      healthCheckPath: "/health"
+      requireAuthForHealth: true
       requiredScopes: ["tickets:read", "tickets:write"]
 
 verification:
@@ -248,3 +252,42 @@ telemetry:
   enabled: true
   exporters: ["otel", "prometheus"]
 ```
+
+---
+
+### 11. Pre-Deployment Health & Connectivity Gate
+Before any agent specification can be promoted to production or deployed to runtime:
+- **Internal Tool Health Check**: All local tools declare a `healthCheckEntrypoint` (e.g., `tools/refund.py:health_check`) which is probed before promotion.
+- **MCP Health Check (With or Without Auth)**: MCP servers declare `healthCheckPath` (default `/health`) and `requireAuthForHealth`.
+  - When `requireAuthForHealth: true`, the control plane securely injects the scoped Bearer token from `SecurityCredentialStore`. If credentials are missing or the probe returns HTTP 401/500, **promotion is blocked immediately**.
+  - Unauthenticated endpoints probe the `/health` or `/healthz` path directly.
+
+---
+
+### 12. 🌐 Multi-Node Clustered Execution
+
+The platform is fully containerized and multi-node cluster-ready via Docker Compose:
+
+```bash
+# 1. Start all 8 cluster services
+docker compose up -d --build
+
+# 2. View cluster status
+docker compose ps
+
+# 3. Check cluster health via the Nginx Load Balancer
+curl http://localhost:8080/health
+```
+
+#### Cluster Service Topology
+| Service | Role | Ports | Technology |
+| :--- | :--- | :--- | :--- |
+| `load-balancer` | Ingress & SSE Proxy | `8080:8080` | Nginx 1.27 Alpine |
+| `control-plane-1` | Control Node 1 | `8081:8080` | Java 25 LTS + Spring Boot 4 |
+| `control-plane-2` | Control Node 2 | `8082:8080` | Java 25 LTS + Spring Boot 4 |
+| `python-worker-1` | Execution Worker 1 | `8001:8000` | Python 3.12 + FastAPI + `uv` |
+| `python-worker-2` | Execution Worker 2 | `8002:8000` | Python 3.12 + FastAPI + `uv` |
+| `redis` | Session Leases & Locks | `6379:6379` | Redis 7.4 Alpine |
+| `kafka` | Execution Event Stream | `9092:9092` | Apache Kafka 3.9 (KRaft) |
+| `dynamodb-local` | Cluster Config & RBAC | `8000:8000` | Amazon DynamoDB Local |
+
