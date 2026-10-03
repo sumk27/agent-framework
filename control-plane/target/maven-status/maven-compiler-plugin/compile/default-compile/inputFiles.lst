@@ -1,5 +1,8 @@
 /Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/cir/CIRNormalizer.java
 /Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/cir/CanonicalMessage.java
+/Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/security/rbac/RBACManager.java
+/Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/security/sast/AgentSASTAnalyzer.java
+/Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/security/tokenbroker/TokenBroker.java
 /Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/spec/bundle/BundleManager.java
 /Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/spec/model/AgentExecutionOutcome.java
 /Users/sumeet/workspace/agent-framework/control-plane/src/main/java/com/agentplatform/spec/model/AgentSpec.java
