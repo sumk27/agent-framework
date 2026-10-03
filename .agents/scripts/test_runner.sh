@@ -1,18 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Test runner for agent-framework (Python + pytest)
-if [ -f "pyproject.toml" ] || [ -f "pytest.ini" ] || [ -f "tests" ]; then
-  if command -v uv >/dev/null 2>&1; then
-    uv run pytest -q
-  elif command -v pytest >/dev/null 2>&1; then
-    pytest -q
-  else
-    python3 -m unittest discover -s tests -q
-  fi
-elif [ -f "package.json" ]; then
-  npm test -- --silent
-else
-  echo "No test framework configured yet. Passing initialization check."
+# Dynamic polyglot test runner for agent-framework (Java 25 + Python)
+PASSED=true
+
+# 1. Run Java Control-Plane Tests (if pom.xml exists)
+if [ -f "control-plane/pom.xml" ]; then
+  echo "==> Running Java 25 Control-Plane Tests..."
+  (cd control-plane && mvn test -q) || PASSED=false
+elif [ -f "pom.xml" ]; then
+  echo "==> Running Java 25 Control-Plane Tests..."
+  mvn test -q || PASSED=false
+fi
+
+# 2. Run Python Worker Tests (if python-worker exists)
+if [ -f "python-worker/pyproject.toml" ] || [ -f "python-worker/tests" ]; then
+  echo "==> Running Python Worker Tests..."
+  (cd python-worker && uv run pytest -q) || PASSED=false
+fi
+
+if [ "$PASSED" = true ]; then
+  echo "All tests passed successfully!"
   exit 0
+else
+  echo "Test failures detected!"
+  exit 1
 fi

@@ -1,82 +1,82 @@
 {
   "project_name": "agent-framework",
   "version": "1.0.0",
+  "architecture": "Option A: Hybrid (Java 25 + Spring Boot 4 Control Plane + Python Worker)",
   "total_phases": 6,
   "phases": [
     {
       "phase": 1,
-      "name": "Core Foundation, Spec-Driven Schema & CIR Normalizer",
+      "name": "Core Foundation: Spec-Driven Java 25 Domain Records, YAML Parser & CIR Message Normalizer",
       "status": "pending",
       "deliverables": [
-        "core/spec/models.py",
-        "core/spec/parser.py",
-        "core/spec/bundle.py",
-        "core/cir/message.py",
-        "tests/test_spec_schema.py"
+        "control-plane/pom.xml",
+        "control-plane/src/main/java/com/agentplatform/spec/model/",
+        "control-plane/src/main/java/com/agentplatform/spec/parser/SpecParser.java",
+        "control-plane/src/main/java/com/agentplatform/cir/CanonicalMessage.java",
+        "control-plane/src/test/java/com/agentplatform/spec/SpecParserTest.java"
       ]
     },
     {
       "phase": 2,
-      "name": "Security: AgentSAST Analyzer & Singleflight Token Broker",
+      "name": "Security & Auth: Singleflight Token Broker, RBAC & AgentSAST Analyzer",
       "status": "pending",
       "deliverables": [
-        "security/sast/analyzer.py",
-        "security/sast/rules.py",
-        "security/token_broker/broker.py",
-        "tests/test_sast.py",
-        "tests/test_token_broker.py"
+        "control-plane/src/main/java/com/agentplatform/security/tokenbroker/TokenBroker.java",
+        "control-plane/src/main/java/com/agentplatform/security/rbac/RBACManager.java",
+        "control-plane/src/main/java/com/agentplatform/security/sast/AgentSASTAnalyzer.java",
+        "control-plane/src/test/java/com/agentplatform/security/TokenBrokerTest.java"
       ]
     },
     {
       "phase": 3,
-      "name": "Hybrid Orchestration Engine (LangGraph + Temporal Drivers, Cache & Compactor)",
+      "name": "Python AI Worker: User Python Tool Sandbox & MCP Client with Token Injection",
       "status": "pending",
       "deliverables": [
-        "engine/base.py",
-        "engine/langgraph_driver.py",
-        "engine/temporal_driver.py",
-        "engine/prompt_cache.py",
-        "engine/compactor.py",
-        "tests/test_orchestration.py"
+        "python-worker/pyproject.toml",
+        "python-worker/src/agent_worker/tool_loader.py",
+        "python-worker/src/agent_worker/sandbox.py",
+        "python-worker/src/agent_worker/mcp_client.py",
+        "python-worker/src/agent_worker/langgraph_runner.py",
+        "python-worker/tests/test_tool_loader.py"
       ]
     },
     {
       "phase": 4,
-      "name": "Tool Harness & Hierarchical MCP Manager with Per-User Auth",
+      "name": "Hybrid Orchestrator: Temporal Java SDK Workflows & LangGraph Activity Dispatch",
       "status": "pending",
       "deliverables": [
-        "harness/registry.py",
-        "harness/local_sandbox.py",
-        "harness/mcp_manager.py",
-        "harness/hitl.py",
-        "tests/test_tool_harness.py"
+        "control-plane/src/main/java/com/agentplatform/orchestration/AgentWorkflow.java",
+        "control-plane/src/main/java/com/agentplatform/orchestration/AgentWorkflowImpl.java",
+        "control-plane/src/main/java/com/agentplatform/orchestration/activity/PythonWorkerActivity.java",
+        "control-plane/src/main/java/com/agentplatform/orchestration/cache/TieredPrefixCache.java",
+        "control-plane/src/main/java/com/agentplatform/orchestration/compaction/ContextCompactor.java"
       ]
     },
     {
       "phase": 5,
-      "name": "Verification Gate, GitOps Sync & Deployment Lifecycle Router",
+      "name": "Verification Gate, GitOps Concurrency & Canary Session Router",
       "status": "pending",
       "deliverables": [
-        "lifecycle/verifier.py",
-        "lifecycle/gitops_sync.py",
-        "lifecycle/router.py",
-        "lifecycle/canary.py",
-        "tests/test_lifecycle.py"
+        "control-plane/src/main/java/com/agentplatform/lifecycle/VerificationGate.java",
+        "control-plane/src/main/java/com/agentplatform/lifecycle/GitOpsSyncService.java",
+        "control-plane/src/main/java/com/agentplatform/lifecycle/SessionRouter.java",
+        "control-plane/src/main/java/com/agentplatform/lifecycle/CanaryTrafficManager.java",
+        "control-plane/src/test/java/com/agentplatform/lifecycle/CanaryTrafficManagerTest.java"
       ]
     },
     {
       "phase": 6,
-      "name": "Persistence, Telemetry & Instant API Gateway",
+      "name": "DynamoDB Single-Table Persistence, Telemetry & Instant REST/SSE Gateway",
       "status": "pending",
       "deliverables": [
-        "storage/repository.py",
-        "storage/dynamo.py",
-        "storage/claim_check.py",
-        "telemetry/otel_tracer.py",
-        "api/server.py",
-        "api/routes.py",
-        "cli/main.py",
-        "tests/test_e2e_platform.py"
+        "control-plane/src/main/java/com/agentplatform/repository/AgentRepository.java",
+        "control-plane/src/main/java/com/agentplatform/repository/dynamo/DynamoAgentRepository.java",
+        "control-plane/src/main/java/com/agentplatform/repository/claimcheck/S3ClaimCheckStore.java",
+        "control-plane/src/main/java/com/agentplatform/telemetry/OpenTelemetryGenAIService.java",
+        "control-plane/src/main/java/com/agentplatform/api/AgentApiController.java",
+        "examples/customer-support/agent.yaml",
+        "examples/customer-support/tools/refund.py",
+        "control-plane/src/test/java/com/agentplatform/api/AgentApiE2ETest.java"
       ]
     }
   ]
