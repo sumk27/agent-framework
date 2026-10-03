@@ -9,6 +9,7 @@ import com.agentplatform.lifecycle.SessionRouter;
 import com.agentplatform.messaging.InMemoryRunResultPublisher;
 import com.agentplatform.messaging.RunResultPublisher;
 import com.agentplatform.repository.AgentRepository;
+import com.agentplatform.repository.CheckpointStore;
 import com.agentplatform.repository.InMemoryStorage;
 import com.agentplatform.repository.RunRepository;
 import com.agentplatform.security.store.DynamoSecurityStore;

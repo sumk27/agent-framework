@@ -171,4 +171,108 @@ class AgentApiE2ETest {
             .andExpect(jsonPath("$.status").value("PROD_HEAD_SYNCED"))
             .andExpect(jsonPath("$.commitSha").value("c0ffee1234567890abcdef"));
     }
+
+    @Test
+    void shouldSubmitAsyncLongRunningTaskAndReturn202Accepted() throws Exception {
+        String requestJson = """
+            {
+              "prompt": "Deep research analysis on market trends over the past decade",
+              "environment": "prod",
+              "sessionId": "sess-deep-research"
+            }
+            """;
+
+        var result = mockMvc.perform(post("/v1/agents/research-agent/runs")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(requestJson))
+            .andExpect(status().isAccepted())
+            .andExpect(jsonPath("$.status").value("RUNNING"))
+            .andExpect(jsonPath("$.runId").exists())
+            .andExpect(jsonPath("$.pollUrl").exists())
+            .andExpect(jsonPath("$.streamUrl").exists())
+            .andReturn();
+
+        String responseBody = result.getResponse().getContentAsString();
+        String runId = com.jayway.jsonpath.JsonPath.read(responseBody, "$.runId");
+
+        // Verify initial state via poll endpoint
+        mockMvc.perform(get("/v1/runs/" + runId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.runId").value(runId))
+            .andExpect(jsonPath("$.agentName").value("research-agent"))
+            .andExpect(jsonPath("$.engine").value("TEMPORAL"))
+            .andExpect(jsonPath("$.checkpoints").isArray())
+            .andExpect(jsonPath("$.checkpoints[0].nodeName").value("ingress"));
+    }
+
+    @Test
+    void shouldSuspendOnHumanApprovalAndResumeWhenApproved() throws Exception {
+        String requestJson = """
+            {
+              "prompt": "Please refund order #88492 for $120.00",
+              "environment": "prod"
+            }
+            """;
+
+        // 1. Submit async task requiring approval
+        var result = mockMvc.perform(post("/v1/agents/billing-agent/runs")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(requestJson))
+            .andExpect(status().isAccepted())
+            .andReturn();
+
+        String runId = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.runId");
+
+        // Wait for async task to enter WAITING_APPROVAL state
+        Thread.sleep(120);
+
+        // 2. Poll status - verify suspension
+        mockMvc.perform(get("/v1/runs/" + runId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("WAITING_APPROVAL"))
+            .andExpect(jsonPath("$.checkpoints[1].nodeName").value("approval_gate"));
+
+        // 3. Submit human approval signal
+        String approvalJson = """
+            {
+              "approvalId": "appr-999",
+              "approved": true,
+              "comments": "Approved by Finance Lead"
+            }
+            """;
+
+        mockMvc.perform(post("/v1/runs/" + runId + "/approve")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(approvalJson))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("COMPLETED"));
+
+        // 4. Poll again - verify completion and outcome
+        mockMvc.perform(get("/v1/runs/" + runId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("COMPLETED"))
+            .andExpect(jsonPath("$.outputResponse").value(org.hamcrest.Matchers.containsString("Approved")));
+    }
+
+    @Test
+    void shouldStreamRunEventsWithLoadBalancerHeartbeat() throws Exception {
+        String requestJson = """
+            {
+              "prompt": "Quick classification task",
+              "environment": "prod"
+            }
+            """;
+
+        var result = mockMvc.perform(post("/v1/agents/triage-agent/runs")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(requestJson))
+            .andExpect(status().isAccepted())
+            .andReturn();
+
+        String runId = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.runId");
+
+        // Connect to SSE stream
+        mockMvc.perform(get("/v1/runs/" + runId + "/events"))
+            .andExpect(status().isOk());
+    }
 }

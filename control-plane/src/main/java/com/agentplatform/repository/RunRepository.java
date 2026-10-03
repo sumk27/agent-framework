@@ -1,5 +1,6 @@
 package com.agentplatform.repository;
 
+import org.jspecify.annotations.Nullable;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -15,22 +16,24 @@ public interface RunRepository {
         String agentName,
         String agentVersion,
         String environment,
-        String status, // "RUNNING", "COMPLETED", "FAILED"
+        String status, // "RUNNING", "WAITING_APPROVAL", "COMPLETED", "FAILED", "REJECTED"
         String engine, // "LANGGRAPH", "TEMPORAL"
         String inputPrompt,
-        String outputResponse,
+        @Nullable String outputResponse,
         int totalTokens,
         long durationMs,
         double costUsd,
         Instant startedAt,
-        Instant completedAt
+        @Nullable Instant completedAt
     ) {}
 
     RunRecord createRun(RunRecord record);
 
     Optional<RunRecord> getRun(String runId);
 
-    void updateRunOutcome(String runId, String status, String outputResponse, int totalTokens, long durationMs, double costUsd);
+    void updateRunOutcome(String runId, String status, @Nullable String outputResponse, int totalTokens, long durationMs, double costUsd);
+
+    void updateRunStatus(String runId, String status);
 
     List<RunRecord> listRunsByAgent(String tenantId, String agentName, int limit);
 

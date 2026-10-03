@@ -1,6 +1,7 @@
 package com.agentplatform.repository;
 
 import com.agentplatform.spec.model.AgentSpec;
+import org.jspecify.annotations.Nullable;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -75,13 +76,28 @@ public class InMemoryStorage implements AgentRepository, RunRepository, Checkpoi
     }
 
     @Override
-    public void updateRunOutcome(String runId, String status, String outputResponse, int totalTokens, long durationMs, double costUsd) {
+    public void updateRunOutcome(String runId, String status, @Nullable String outputResponse, int totalTokens, long durationMs, double costUsd) {
         RunRecord existing = runStore.get(runId);
         if (existing != null) {
             runStore.put(runId, new RunRecord(
                 existing.runId(), existing.tenantId(), existing.agentName(), existing.agentVersion(),
                 existing.environment(), status, existing.engine(), existing.inputPrompt(),
                 outputResponse, totalTokens, durationMs, costUsd, existing.startedAt(), Instant.now()
+            ));
+        }
+    }
+
+    @Override
+    public void updateRunStatus(String runId, String status) {
+        RunRecord existing = runStore.get(runId);
+        if (existing != null) {
+            Instant completed = ("COMPLETED".equalsIgnoreCase(status) || "FAILED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status))
+                ? Instant.now() : existing.completedAt();
+            runStore.put(runId, new RunRecord(
+                existing.runId(), existing.tenantId(), existing.agentName(), existing.agentVersion(),
+                existing.environment(), status, existing.engine(), existing.inputPrompt(),
+                existing.outputResponse(), existing.totalTokens(), existing.durationMs(),
+                existing.costUsd(), existing.startedAt(), completed
             ));
         }
     }

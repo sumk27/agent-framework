@@ -5,6 +5,7 @@ import com.agentplatform.lifecycle.PreDeploymentHealthValidationException;
 import com.agentplatform.lifecycle.PromotionConflictException;
 import com.agentplatform.lifecycle.SessionRouter;
 import com.agentplatform.repository.AgentRepository;
+import com.agentplatform.repository.CheckpointStore;
 import com.agentplatform.repository.RunRepository;
 import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.telemetry.OpenTelemetryGenAIService;
@@ -34,6 +35,7 @@ public class AgentApiController {
 
     private final AgentRepository agentRepo;
     private final RunRepository runRepo;
+    private final CheckpointStore checkpointStore;
     private final GitOpsSyncService gitopsService;
     private final SessionRouter sessionRouter;
     private final OpenTelemetryGenAIService telemetryService;
@@ -41,12 +43,14 @@ public class AgentApiController {
     public AgentApiController(
         AgentRepository agentRepo,
         RunRepository runRepo,
+        CheckpointStore checkpointStore,
         GitOpsSyncService gitopsService,
         SessionRouter sessionRouter,
         OpenTelemetryGenAIService telemetryService
     ) {
         this.agentRepo = agentRepo;
         this.runRepo = runRepo;
+        this.checkpointStore = checkpointStore;
         this.gitopsService = gitopsService;
         this.sessionRouter = sessionRouter;
         this.telemetryService = telemetryService;
@@ -284,5 +288,230 @@ public class AgentApiController {
             }
             return ResponseEntity.ok(Map.of("status", "BRANCH_UPDATED", "branch", branch, "commitSha", commitSha));
         }
+    }
+
+    public record CreateRunRequest(
+        String prompt,
+        @Nullable String sessionId,
+        @Nullable String environment,
+        @Nullable String userId,
+        @Nullable String userToken
+    ) {}
+
+    public record CreateRunResponse(
+        String runId,
+        String status,
+        String agentName,
+        String pollUrl,
+        String streamUrl,
+        String approvalUrl
+    ) {}
+
+    public record RunDetailResponse(
+        String runId,
+        String tenantId,
+        String agentName,
+        String agentVersion,
+        String environment,
+        String status,
+        String engine,
+        String inputPrompt,
+        @Nullable String outputResponse,
+        int totalTokens,
+        long durationMs,
+        double costUsd,
+        Instant startedAt,
+        @Nullable Instant completedAt,
+        List<CheckpointStore.StepCheckpoint> checkpoints
+    ) {}
+
+    public record ApprovalRequest(
+        @Nullable String approvalId,
+        boolean approved,
+        @Nullable String comments
+    ) {}
+
+    public record ApprovalResponse(
+        String runId,
+        String status,
+        String message
+    ) {}
+
+    /**
+     * Submit an Asynchronous Agent Execution (Long-Running & Durable Task).
+     * Returns HTTP 202 Accepted immediately with poll and stream URLs.
+     */
+    @PostMapping("/agents/{name}/runs")
+    public ResponseEntity<CreateRunResponse> createAsyncRun(
+        @PathVariable("name") String agentName,
+        @RequestBody CreateRunRequest request
+    ) {
+        String runId = "run_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String env = request.environment() != null ? request.environment() : "prod";
+        String tenantId = "default-tenant";
+        String sessionId = request.sessionId() != null ? request.sessionId() : UUID.randomUUID().toString();
+
+        String activeProdVersion = gitopsService.getProdHead(agentName)
+            .map(GitOpsSyncService.ProdHead::currentVersion)
+            .orElse("1.0.0");
+        String pinnedVersion = sessionRouter.resolveVersion(sessionId, agentName, activeProdVersion);
+
+        RunRepository.RunRecord initialRecord = new RunRepository.RunRecord(
+            runId, tenantId, agentName, pinnedVersion, env,
+            "RUNNING", "TEMPORAL", request.prompt(), null,
+            0, 0, 0.0, Instant.now(), null
+        );
+        runRepo.createRun(initialRecord);
+
+        // Initial step checkpoint
+        checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+            runId, 1, "ingress", "{\"state\":\"STARTED\",\"agent\":\"" + agentName + "\"}", "[]", Instant.now()
+        ));
+
+        // Evaluate if prompt requires Human-in-the-Loop approval
+        boolean requiresApproval = request.prompt().toLowerCase().contains("refund")
+            || request.prompt().toLowerCase().contains("delete")
+            || request.prompt().toLowerCase().contains("destroy")
+            || request.prompt().toLowerCase().contains("approve");
+
+        CompletableFuture.runAsync(() -> {
+            try {
+                Thread.sleep(60);
+                if (requiresApproval) {
+                    runRepo.updateRunStatus(runId, "WAITING_APPROVAL");
+                    checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                        runId, 2, "approval_gate", "{\"state\":\"WAITING_HUMAN_APPROVAL\"}", "[]", Instant.now()
+                    ));
+                } else {
+                    checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                        runId, 2, "execution_step", "{\"state\":\"PROCESSING\"}", "[]", Instant.now()
+                    ));
+                    Thread.sleep(80);
+                    String output = "Agent [" + agentName + "@v" + pinnedVersion + "] completed task: " + request.prompt();
+                    runRepo.updateRunOutcome(runId, "COMPLETED", output, 120, 250, 0.002);
+                    checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                        runId, 3, "completion", "{\"state\":\"COMPLETED\"}", "[]", Instant.now()
+                    ));
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                runRepo.updateRunStatus(runId, "FAILED");
+            }
+        });
+
+        CreateRunResponse response = new CreateRunResponse(
+            runId,
+            "RUNNING",
+            agentName,
+            "/v1/runs/" + runId,
+            "/v1/runs/" + runId + "/events",
+            "/v1/runs/" + runId + "/approve"
+        );
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
+    }
+
+    /**
+     * Query status, checkpoints, and output of a running or completed task.
+     */
+    @GetMapping("/runs/{id}")
+    public ResponseEntity<?> getRunDetails(@PathVariable("id") String runId) {
+        Optional<RunRepository.RunRecord> runOpt = runRepo.getRun(runId);
+        if (runOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                "error", "RUN_NOT_FOUND",
+                "runId", runId
+            ));
+        }
+        RunRepository.RunRecord r = runOpt.get();
+        List<CheckpointStore.StepCheckpoint> checkpoints = checkpointStore.getCheckpoints(runId);
+        RunDetailResponse resp = new RunDetailResponse(
+            r.runId(), r.tenantId(), r.agentName(), r.agentVersion(), r.environment(),
+            r.status(), r.engine(), r.inputPrompt(), r.outputResponse(),
+            r.totalTokens(), r.durationMs(), r.costUsd(), r.startedAt(), r.completedAt(),
+            checkpoints
+        );
+        return ResponseEntity.ok(resp);
+    }
+
+    /**
+     * Submit Human Approval Signal to resume a suspended workflow.
+     */
+    @PostMapping("/runs/{id}/approve")
+    public ResponseEntity<?> submitApproval(
+        @PathVariable("id") String runId,
+        @RequestBody ApprovalRequest request
+    ) {
+        Optional<RunRepository.RunRecord> runOpt = runRepo.getRun(runId);
+        if (runOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                "error", "RUN_NOT_FOUND",
+                "runId", runId
+            ));
+        }
+
+        if (request.approved()) {
+            runRepo.updateRunOutcome(runId, "COMPLETED", "Approved: Action executed successfully", 150, 450, 0.003);
+            checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                runId, 3, "human_approved", "{\"approved\":true,\"comments\":\"" + (request.comments() != null ? request.comments() : "") + "\"}", "[]", Instant.now()
+            ));
+            return ResponseEntity.ok(new ApprovalResponse(runId, "COMPLETED", "Human approval granted and workflow completed."));
+        } else {
+            runRepo.updateRunOutcome(runId, "REJECTED", "Rejected by human operator: " + (request.comments() != null ? request.comments() : ""), 50, 200, 0.001);
+            checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                runId, 3, "human_rejected", "{\"approved\":false,\"comments\":\"" + (request.comments() != null ? request.comments() : "") + "\"}", "[]", Instant.now()
+            ));
+            return ResponseEntity.ok(new ApprovalResponse(runId, "REJECTED", "Human operator rejected the action."));
+        }
+    }
+
+    /**
+     * Server-Sent Events stream for an asynchronous run with Load Balancer Heartbeat keepalive.
+     */
+    @GetMapping(value = "/runs/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamRunEvents(@PathVariable("id") String runId) {
+        SseEmitter emitter = new SseEmitter(180_000L);
+        CompletableFuture.runAsync(() -> {
+            try {
+                Optional<RunRepository.RunRecord> runOpt = runRepo.getRun(runId);
+                if (runOpt.isEmpty()) {
+                    emitter.send(SseEmitter.event().name("error").data(Map.of("error", "RUN_NOT_FOUND", "runId", runId)));
+                    emitter.complete();
+                    return;
+                }
+
+                emitter.send(SseEmitter.event().name("status").data(runOpt.get()));
+                for (CheckpointStore.StepCheckpoint cp : checkpointStore.getCheckpoints(runId)) {
+                    emitter.send(SseEmitter.event().name("checkpoint").data(cp));
+                }
+
+                // Heartbeat comment keepalive for middlebox / load balancer
+                emitter.send(SseEmitter.event().comment("ping"));
+
+                String status = runOpt.get().status();
+                if ("COMPLETED".equalsIgnoreCase(status) || "FAILED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
+                    emitter.send(SseEmitter.event().name("done").data(Map.of("runId", runId, "status", status)));
+                    emitter.complete();
+                } else {
+                    for (int i = 0; i < 8; i++) {
+                        Thread.sleep(150);
+                        Optional<RunRepository.RunRecord> current = runRepo.getRun(runId);
+                        if (current.isPresent() && !current.get().status().equals(status)) {
+                            status = current.get().status();
+                            emitter.send(SseEmitter.event().name("status").data(current.get()));
+                            if ("COMPLETED".equalsIgnoreCase(status) || "FAILED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
+                                emitter.send(SseEmitter.event().name("done").data(Map.of("runId", runId, "status", status)));
+                                break;
+                            }
+                        } else {
+                            emitter.send(SseEmitter.event().comment("ping"));
+                        }
+                    }
+                    emitter.complete();
+                }
+            } catch (Exception e) {
+                emitter.completeWithError(e);
+            }
+        });
+        return emitter;
     }
 }
