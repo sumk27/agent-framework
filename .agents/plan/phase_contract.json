@@ -1,0 +1,83 @@
+{
+  "project_name": "agent-framework",
+  "version": "1.0.0",
+  "total_phases": 6,
+  "phases": [
+    {
+      "phase": 1,
+      "name": "Core Foundation, Spec-Driven Schema & CIR Normalizer",
+      "status": "pending",
+      "deliverables": [
+        "core/spec/models.py",
+        "core/spec/parser.py",
+        "core/spec/bundle.py",
+        "core/cir/message.py",
+        "tests/test_spec_schema.py"
+      ]
+    },
+    {
+      "phase": 2,
+      "name": "Security: AgentSAST Analyzer & Singleflight Token Broker",
+      "status": "pending",
+      "deliverables": [
+        "security/sast/analyzer.py",
+        "security/sast/rules.py",
+        "security/token_broker/broker.py",
+        "tests/test_sast.py",
+        "tests/test_token_broker.py"
+      ]
+    },
+    {
+      "phase": 3,
+      "name": "Hybrid Orchestration Engine (LangGraph + Temporal Drivers, Cache & Compactor)",
+      "status": "pending",
+      "deliverables": [
+        "engine/base.py",
+        "engine/langgraph_driver.py",
+        "engine/temporal_driver.py",
+        "engine/prompt_cache.py",
+        "engine/compactor.py",
+        "tests/test_orchestration.py"
+      ]
+    },
+    {
+      "phase": 4,
+      "name": "Tool Harness & Hierarchical MCP Manager with Per-User Auth",
+      "status": "pending",
+      "deliverables": [
+        "harness/registry.py",
+        "harness/local_sandbox.py",
+        "harness/mcp_manager.py",
+        "harness/hitl.py",
+        "tests/test_tool_harness.py"
+      ]
+    },
+    {
+      "phase": 5,
+      "name": "Verification Gate, GitOps Sync & Deployment Lifecycle Router",
+      "status": "pending",
+      "deliverables": [
+        "lifecycle/verifier.py",
+        "lifecycle/gitops_sync.py",
+        "lifecycle/router.py",
+        "lifecycle/canary.py",
+        "tests/test_lifecycle.py"
+      ]
+    },
+    {
+      "phase": 6,
+      "name": "Persistence, Telemetry & Instant API Gateway",
+      "status": "pending",
+      "deliverables": [
+        "storage/repository.py",
+        "storage/dynamo.py",
+        "storage/claim_check.py",
+        "telemetry/otel_tracer.py",
+        "api/server.py",
+        "api/routes.py",
+        "cli/main.py",
+        "tests/test_e2e_platform.py"
+      ]
+    }
+  ]
+}

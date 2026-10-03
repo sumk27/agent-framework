@@ -1,0 +1,8 @@
+{
+  "project_name": "agent-framework",
+  "mode": "plan",
+  "runtime_engine": "gemini_antigravity",
+  "max_healing_retries": 3,
+  "test_command": ".agents/scripts/test_runner.sh",
+  "checkpoint_command": ".agents/scripts/checkpoint.sh"
+}
