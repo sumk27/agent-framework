@@ -7,6 +7,7 @@ import com.agentplatform.repository.AgentRepository;
 import com.agentplatform.repository.RunRepository;
 import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.telemetry.OpenTelemetryGenAIService;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -52,8 +53,8 @@ public class AgentApiController {
     public record ChatCompletionRequest(
         String model, // mapped to agent name
         List<Map<String, String>> messages,
-        Double temperature,
-        Boolean stream
+        @Nullable Double temperature,
+        @Nullable Boolean stream
     ) {}
 
     public record ChatCompletionResponse(
@@ -64,7 +65,7 @@ public class AgentApiController {
         List<Choice> choices,
         Usage usage
     ) {
-        public record Choice(int index, Map<String, String> message, String finish_reason) {}
+        public record Choice(int index, Map<String, String> message, @Nullable String finish_reason) {}
         public record Usage(int prompt_tokens, int completion_tokens, int total_tokens) {}
     }
 
@@ -74,7 +75,7 @@ public class AgentApiController {
     @PostMapping("/chat/completions")
     public ResponseEntity<ChatCompletionResponse> createChatCompletion(
         @RequestBody ChatCompletionRequest request,
-        @RequestHeader(value = "X-Session-ID", required = false) String sessionIdHeader
+        @RequestHeader(value = "X-Session-ID", required = false) @Nullable String sessionIdHeader
     ) {
         String sessionId = sessionIdHeader != null ? sessionIdHeader : UUID.randomUUID().toString();
         String agentName = request.model();
@@ -117,7 +118,7 @@ public class AgentApiController {
     public SseEmitter streamAgent(
         @PathVariable("name") String agentName,
         @RequestParam("prompt") String prompt,
-        @RequestParam(value = "sessionId", required = false) String sessionId
+        @RequestParam(value = "sessionId", required = false) @Nullable String sessionId
     ) {
         SseEmitter emitter = new SseEmitter(60_000L);
         String sessId = sessionId != null ? sessionId : UUID.randomUUID().toString();

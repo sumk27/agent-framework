@@ -1,5 +1,9 @@
 package com.agentplatform.telemetry;
 
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -11,6 +15,8 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public class OpenTelemetryGenAIService {
 
+    private static final Logger log = LoggerFactory.getLogger(OpenTelemetryGenAIService.class);
+
     public record GenAISpan(
         String traceId,
         String spanId,
@@ -20,7 +26,7 @@ public class OpenTelemetryGenAIService {
         int completionTokens,
         long durationMs,
         double costUsd,
-        String toolName,
+        @Nullable String toolName,
         Map<String, String> attributes
     ) {}
 
@@ -38,7 +44,7 @@ public class OpenTelemetryGenAIService {
             recordedSpans.put(span.spanId(), span);
         } catch (Exception e) {
             // Invariant: Telemetry must fail open! Never throw to caller.
-            System.err.println("Telemetry recording failed open: " + e.getMessage());
+            log.warn("Telemetry recording failed open: {}", e.getMessage(), e);
         }
     }
 
