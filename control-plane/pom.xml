@@ -60,6 +60,20 @@
             <version>1.27.0</version>
         </dependency>
 
+        <!-- Apache Kafka Client for Durable Execution Results & OLAP Pipeline -->
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-clients</artifactId>
+            <version>3.9.0</version>
+        </dependency>
+
+        <!-- Lettuce Redis Client for High-Performance Ephemeral State & Redis Cluster -->
+        <dependency>
+            <groupId>io.lettuce</groupId>
+            <artifactId>lettuce-core</artifactId>
+            <version>6.5.3.RELEASE</version>
+        </dependency>
+
         <!-- JSpecify Nullability Annotations -->
         <dependency>
             <groupId>org.jspecify</groupId>

@@ -82,6 +82,27 @@ Before an agent specification can be deployed or promoted to Prod:
 - High-throughput Server-Sent Events `/v1/agents/{name}/stream` for token and status streaming.
 - `/v1/agents/{name}/promote` for GitOps promotion.
 
+### 7. Durable Execution Results Streaming (Kafka -> ClickHouse / OLAP)
+- Durable execution events (`ExecutionEventRecord`) are streamed via `RunResultPublisher` to Apache Kafka (`agent-run-results-v1`).
+- Downstream ClickHouse Kafka Engine consumers ingest high-velocity events into columnar tables for OLAP metrics, token usage, and cost analytics.
+
+### 8. Distributed Cluster Configuration Store (etcd & DynamoDB)
+- Interface-driven `ClusterConfigStore` provides distributed consensus across cluster nodes.
+- **DynamoDbClusterConfigStore**: Single-Table pattern (`PK: CONFIG#CLUSTER`, `SK: KEY#{key}`) with optimistic CAS.
+- **EtcdClusterConfigStore**: Namespace path mapping (`/agentplatform/config/{key}`) with revision-based transactions.
+
+### 9. Independent RBAC & Scoped Credentials Store (PostgreSQL & DynamoDB)
+- Dedicated, isolated persistence via `SecurityCredentialStore` separate from execution history.
+- **DynamoSecurityStore**: Active Single-Table implementation (`PK: TENANT#{tenantId}#AUTH`, `SK: CRED#{scope}#{id}#{service}` or `SK: POLICY#{type}#{id}`) with TTL expiration.
+- **PostgresSecurityStore**: Relational schema DDL definition optimized for production PostgreSQL instances.
+
+### 10. Ephemeral State & Redis Cluster
+- Segregates high-throughput, non-durable transient state (`EphemeralStateStore`) to **Redis Cluster**:
+  - In-flight session leases (`session:{id}:agent:{name}:version`) with TTL pinning.
+  - Distributed locks and singleflight mutexes (`lock:mutex:{user}:{service}`) via `SET NX EX`.
+  - Prefix prompt cache (`cache:prefix:{hash}`).
+- Preserves durable storage (DynamoDB/Postgres) exclusively for persistent entities.
+
 ---
 
 ## 📂 Project Structure
