@@ -1,0 +1,50 @@
+"""Unit and integration tests for FastAPI Worker Node HTTP Server."""
+
+import pytest
+from httpx import AsyncClient, ASGITransport
+from agent_worker.server import app
+
+
+@pytest.mark.asyncio
+async def test_worker_health_endpoint():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/health")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "UP"
+        assert data["worker"] == "agent-worker"
+
+
+@pytest.mark.asyncio
+async def test_worker_execute_inline_tool():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = {
+            "name": "double_num",
+            "inline_code": "def run(x: int) -> int:\n    return x * 2",
+            "arguments": {"x": 21},
+            "timeout_seconds": 5
+        }
+        response = await client.post("/v1/tools/execute", json=payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["success"] is True
+        assert data["output"] == 42
+        assert data["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_worker_mcp_health_stdio():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = {
+            "name": "local-cli",
+            "transport": "stdio",
+            "command": "python -m tool"
+        }
+        response = await client.post("/v1/mcp/health", json=payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["healthy"] is True
+        assert data["statusCode"] == 200

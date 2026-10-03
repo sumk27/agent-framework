@@ -1,5 +1,6 @@
 package com.agentplatform.lifecycle;
 
+import com.agentplatform.cluster.DynamoDbClusterConfigStore;
 import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.spec.parser.SpecParser;
 import org.junit.jupiter.api.Test;
@@ -172,5 +173,74 @@ class LifecycleTest {
 
         // All subsequent traffic (even roll 1.0) must route to stable 1.0.0
         assertThat(canary.selectVersionForNewSession(1.0)).isEqualTo("1.0.0");
+    }
+
+    @Test
+    void shouldSynchronizeAndArbitratePromotionsAcrossClusteredNodes() throws Exception {
+        // Shared distributed config store (e.g. Amazon DynamoDB Single-Table / etcd)
+        DynamoDbClusterConfigStore sharedConfigStore = new DynamoDbClusterConfigStore();
+        String agentName = "cluster-order-agent";
+
+        // Simulated distinct control plane nodes (Node A and Node B)
+        GitOpsSyncService nodeA = new GitOpsSyncService(sharedConfigStore, null, "tenant-test");
+        GitOpsSyncService nodeB = new GitOpsSyncService(sharedConfigStore, null, "tenant-test");
+
+        // 1. Node A sets initial prod head
+        nodeA.setProdHead(agentName, "1.0.0", "sha_initial");
+
+        // 2. Node B immediately reads prod head through distributed store without local memory sharing
+        var prodOnNodeB = nodeB.getProdHead(agentName);
+        assertThat(prodOnNodeB).isPresent();
+        assertThat(prodOnNodeB.get().currentVersion()).isEqualTo("1.0.0");
+
+        // 3. User deploys branch on Node A
+        String branchAYaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: cluster-order-agent
+              version: "1.1.0"
+              baseVersion: "1.0.0"
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            steps:
+              - id: run
+                modelClass: default
+            """;
+        nodeA.deployToDev("feature/fast-checkout", SpecParser.parseYaml(branchAYaml));
+
+        // 4. Node B immediately resolves the dev branch from the cluster store and promotes it to Prod!
+        var promotedHead = nodeB.promoteToProd(agentName, "feature/fast-checkout");
+        assertThat(promotedHead.currentVersion()).isEqualTo("1.1.0");
+
+        // 5. Node A immediately reflects the new production version promoted by Node B
+        var updatedProdOnNodeA = nodeA.getProdHead(agentName);
+        assertThat(updatedProdOnNodeA).isPresent();
+        assertThat(updatedProdOnNodeA.get().currentVersion()).isEqualTo("1.1.0");
+
+        // 6. Another branch based on stale 1.0.0 attempted on Node A -> MUST BE BLOCKED BY CAS CONFLICT!
+        String staleBranchYaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: cluster-order-agent
+              version: "1.0.2-stale"
+              baseVersion: "1.0.0"
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            steps:
+              - id: run
+                modelClass: default
+            """;
+        nodeA.deployToDev("feature/stale", SpecParser.parseYaml(staleBranchYaml));
+
+        assertThatThrownBy(() -> nodeA.promoteToProd(agentName, "feature/stale"))
+            .isInstanceOf(PromotionConflictException.class)
+            .hasMessageContaining("Promotion Conflict")
+            .hasMessageContaining("Production has advanced to version '1.1.0'");
     }
 }

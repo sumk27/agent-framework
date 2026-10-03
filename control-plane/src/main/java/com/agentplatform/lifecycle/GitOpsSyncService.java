@@ -1,6 +1,8 @@
 package com.agentplatform.lifecycle;
 
+import com.agentplatform.cluster.ClusterConfigStore;
 import com.agentplatform.spec.model.AgentSpec;
+import com.agentplatform.spec.parser.SpecParser;
 import org.jspecify.annotations.Nullable;
 import java.time.Instant;
 import java.util.Map;
@@ -9,9 +11,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * GitOps Synchronization & Concurrency Service.
- * Implements Git-like first-to-prod concurrency in a single cluster with logical environment separation.
- * When multiple users develop an agent in parallel in Dev, the first to promote to Prod wins;
- * subsequent promotions are blocked with a conflict until they rebase Prod into their Dev branch.
+ * Implements Git-like first-to-prod concurrency across a cluster of nodes.
+ * Backed by ClusterConfigStore (DynamoDB optimistic CAS / etcd revisions) with
+ * local in-memory fallback for standalone nodes.
  */
 public class GitOpsSyncService {
 
@@ -24,65 +26,115 @@ public class GitOpsSyncService {
 
     private final Map<String, ProdHead> prodHeads = new ConcurrentHashMap<>();
     private final Map<String, Map<String, AgentSpec>> devBranches = new ConcurrentHashMap<>();
+    private final @Nullable ClusterConfigStore configStore;
     private final @Nullable PreDeploymentHealthValidator healthValidator;
     private final String defaultTenantId;
 
     public GitOpsSyncService() {
-        this(null, "default-tenant");
+        this(null, null, "default-tenant");
     }
 
     public GitOpsSyncService(@Nullable PreDeploymentHealthValidator healthValidator) {
-        this(healthValidator, "default-tenant");
+        this(null, healthValidator, "default-tenant");
     }
 
     public GitOpsSyncService(@Nullable PreDeploymentHealthValidator healthValidator, String defaultTenantId) {
+        this(null, healthValidator, defaultTenantId);
+    }
+
+    public GitOpsSyncService(
+        @Nullable ClusterConfigStore configStore,
+        @Nullable PreDeploymentHealthValidator healthValidator,
+        String defaultTenantId
+    ) {
+        this.configStore = configStore;
         this.healthValidator = healthValidator;
         this.defaultTenantId = defaultTenantId;
     }
 
     /**
-     * Initializes or sets the active production version head.
+     * Initializes or sets the active production version head across the cluster.
      */
     public void setProdHead(String agentName, String version, String commitSha) {
-        prodHeads.put(agentName, new ProdHead(agentName, version, commitSha, Instant.now()));
+        Instant now = Instant.now();
+        ProdHead head = new ProdHead(agentName, version, commitSha, now);
+        prodHeads.put(agentName, head);
+        if (configStore != null) {
+            configStore.set("prod_head:" + agentName, version + "|" + commitSha + "|" + now.toEpochMilli());
+        }
     }
 
     public Optional<ProdHead> getProdHead(String agentName) {
+        if (configStore != null) {
+            Optional<String> val = configStore.get("prod_head:" + agentName);
+            if (val.isPresent()) {
+                String[] parts = val.get().split("\\|");
+                if (parts.length >= 3) {
+                    Instant deployedAt = Instant.ofEpochMilli(Long.parseLong(parts[2]));
+                    ProdHead head = new ProdHead(agentName, parts[0], parts[1], deployedAt);
+                    prodHeads.put(agentName, head);
+                    return Optional.of(head);
+                }
+            }
+            return Optional.empty();
+        }
         return Optional.ofNullable(prodHeads.get(agentName));
     }
 
     /**
      * Deploys an agent specification to the Dev environment under a user/feature branch.
-     * Allows multiple developers to test their changes in parallel without interfering.
+     * Propagates to ClusterConfigStore so all nodes in the cluster can access the branch.
      */
     public void deployToDev(String branchName, AgentSpec spec) {
         String agentName = spec.metadata().name();
         devBranches.computeIfAbsent(agentName, k -> new ConcurrentHashMap<>()).put(branchName, spec);
+        if (configStore != null) {
+            try {
+                String yaml = SpecParser.toYaml(spec);
+                configStore.set("dev_branch:" + agentName + ":" + branchName, yaml);
+            } catch (Exception e) {
+                // fall back to local map
+            }
+        }
     }
 
     public Optional<AgentSpec> getDevBranch(String agentName, String branchName) {
+        if (configStore != null) {
+            Optional<String> yamlOpt = configStore.get("dev_branch:" + agentName + ":" + branchName);
+            if (yamlOpt.isPresent()) {
+                try {
+                    AgentSpec spec = SpecParser.parseYaml(yamlOpt.get());
+                    devBranches.computeIfAbsent(agentName, k -> new ConcurrentHashMap<>()).put(branchName, spec);
+                    return Optional.of(spec);
+                } catch (Exception e) {
+                    // fall back to local map
+                }
+            }
+        }
         Map<String, AgentSpec> branches = devBranches.get(agentName);
         if (branches == null) return Optional.empty();
         return Optional.ofNullable(branches.get(branchName));
     }
 
     /**
-     * Attempts to promote a Dev branch to Production using atomic Fast-Forward concurrency control.
+     * Attempts to promote a Dev branch to Production using atomic cluster-wide Compare-And-Set.
      *
      * @param agentName Name of the agent.
      * @param branchName Dev branch name requesting promotion.
      * @return The updated ProdHead.
-     * @throws PromotionConflictException If production has advanced since the dev branch was created.
+     * @throws PromotionConflictException If production has advanced since the dev branch was created or a race occurred.
      */
     public synchronized ProdHead promoteToProd(String agentName, String branchName) throws PromotionConflictException {
         AgentSpec devSpec = getDevBranch(agentName, branchName).orElseThrow(() ->
             new IllegalArgumentException("Dev branch not found: " + branchName)
         );
 
-        ProdHead currentProd = prodHeads.get(agentName);
+        Optional<ProdHead> currentProdOpt = getProdHead(agentName);
+        String expectedRaw = null;
 
         // If production has an active version, enforce fast-forward check:
-        if (currentProd != null) {
+        if (currentProdOpt.isPresent()) {
+            ProdHead currentProd = currentProdOpt.get();
             String candidateBase = devSpec.metadata().baseVersion();
             if (candidateBase == null || !candidateBase.equals(currentProd.currentVersion())) {
                 throw new PromotionConflictException(String.format(
@@ -92,6 +144,7 @@ public class GitOpsSyncService {
                     currentProd.currentVersion(), currentProd.deployedAt(), branchName, candidateBase
                 ));
             }
+            expectedRaw = currentProd.currentVersion() + "|" + currentProd.commitSha() + "|" + currentProd.deployedAt().toEpochMilli();
         }
 
         // Enforce pre-deployment health and connectivity validation
@@ -109,12 +162,28 @@ public class GitOpsSyncService {
             }
         }
 
-        // Atomic CAS update of production head
+        Instant now = Instant.now();
+        String commitSha = "sha_" + devSpec.metadata().version().hashCode();
+        String newRaw = devSpec.metadata().version() + "|" + commitSha + "|" + now.toEpochMilli();
+
+        // If backed by ClusterConfigStore, enforce cluster-wide atomic CAS update
+        if (configStore != null) {
+            boolean casSuccess = configStore.compareAndSet("prod_head:" + agentName, expectedRaw, newRaw);
+            if (!casSuccess) {
+                throw new PromotionConflictException(String.format(
+                    "Promotion Conflict (Cluster CAS Race): Another cluster node concurrently updated the production head for '%s'. " +
+                    "Please rebase against latest production and retry.",
+                    agentName
+                ));
+            }
+        }
+
+        // Atomic update of local cache
         ProdHead newHead = new ProdHead(
             agentName,
             devSpec.metadata().version(),
-            "sha_" + devSpec.metadata().version().hashCode(),
-            Instant.now()
+            commitSha,
+            now
         );
         prodHeads.put(agentName, newHead);
         return newHead;

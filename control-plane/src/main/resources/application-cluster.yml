@@ -1,0 +1,19 @@
+server:
+  port: ${PORT:8080}
+
+agentplatform:
+  cluster:
+    node-id: ${NODE_ID:control-node-1}
+    environment: prod
+    config-store: dynamodb
+  ephemeral:
+    store: redis
+    redis-uri: ${REDIS_URI:redis://redis:6379}
+  messaging:
+    kafka-bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    topic: agent-run-results-v1
+  security:
+    store: dynamodb
+    dynamodb-endpoint: ${DYNAMODB_ENDPOINT:http://dynamodb-local:8000}
+  worker:
+    endpoints: ${WORKER_ENDPOINTS:http://python-worker-1:8000,http://python-worker-2:8000}

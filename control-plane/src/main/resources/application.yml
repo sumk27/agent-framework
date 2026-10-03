@@ -1,0 +1,41 @@
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+
+spring:
+  application:
+    name: agent-platform-control-plane
+  threads:
+    virtual:
+      enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always
+  info:
+    env:
+      enabled: true
+
+agentplatform:
+  cluster:
+    node-id: ${NODE_ID:control-node-local}
+    environment: dev
+    config-store: dynamodb
+  ephemeral:
+    store: redis
+    redis-uri: ${REDIS_URI:redis://localhost:6379}
+  messaging:
+    kafka-bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    topic: agent-run-results-v1
+  security:
+    store: dynamodb
+    dynamodb-endpoint: ${DYNAMODB_ENDPOINT:http://localhost:8000}
+  worker:
+    endpoints: ${WORKER_ENDPOINTS:http://localhost:8000}

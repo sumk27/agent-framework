@@ -81,6 +81,12 @@
             <version>1.0.0</version>
         </dependency>
 
+        <!-- Spring Boot Actuator for Cluster Liveness & Readiness Probes -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
         <!-- Testing -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -104,6 +110,14 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.2</version>
+            </plugin>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <version>${spring.boot.version}</version>
+                <configuration>
+                    <mainClass>com.agentplatform.ControlPlaneApplication</mainClass>
+                </configuration>
             </plugin>
         </plugins>
     </build>
