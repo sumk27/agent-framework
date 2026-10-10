@@ -223,7 +223,8 @@ public class GitOpsSyncService {
             currentDev.compaction(),
             currentDev.tools(),
             currentDev.verification(),
-            currentDev.telemetry()
+            currentDev.telemetry(),
+            currentDev.hooks()
         );
 
         deployToDev(branchName, rebasedSpec);

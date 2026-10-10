@@ -18,8 +18,14 @@ import com.agentplatform.rag.pipeline.RAGPipelineBuilder;
 import com.agentplatform.rag.retrieval.HybridRAGSearchEngine;
 import com.agentplatform.rag.retrieval.LexicalStore;
 import com.agentplatform.rag.retrieval.VectorStore;
+import com.agentplatform.orchestration.hooks.HookExecutionEngine;
+import com.agentplatform.orchestration.hooks.PostToolOutcome;
+import com.agentplatform.orchestration.hooks.PreInvocationOutcome;
+import com.agentplatform.orchestration.hooks.PreToolOutcome;
+import com.agentplatform.orchestration.hooks.StopOutcome;
 import com.agentplatform.security.rbac.RBACManager;
 import com.agentplatform.spec.model.AgentSpec;
+import com.agentplatform.spec.model.HooksConfig;
 import com.agentplatform.telemetry.OpenTelemetryGenAIService;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
@@ -55,6 +61,7 @@ public class AgentApiController {
     private final VectorStore vectorStore;
     private final LexicalStore lexicalStore;
     private final DeltaStateStore deltaStateStore;
+    private final HookExecutionEngine hookEngine;
 
     public AgentApiController(
         AgentRepository agentRepo,
@@ -66,7 +73,8 @@ public class AgentApiController {
         HybridRAGSearchEngine ragEngine,
         VectorStore vectorStore,
         LexicalStore lexicalStore,
-        DeltaStateStore deltaStateStore
+        DeltaStateStore deltaStateStore,
+        HookExecutionEngine hookEngine
     ) {
         this.agentRepo = agentRepo;
         this.runRepo = runRepo;
@@ -78,6 +86,7 @@ public class AgentApiController {
         this.vectorStore = vectorStore;
         this.lexicalStore = lexicalStore;
         this.deltaStateStore = deltaStateStore;
+        this.hookEngine = hookEngine;
     }
 
     public record ChatCompletionRequest(
@@ -380,9 +389,20 @@ public class AgentApiController {
             .orElse("1.0.0");
         String pinnedVersion = sessionRouter.resolveVersion(sessionId, agentName, activeProdVersion);
 
+        // Retrieve AgentSpec and Hook Configurations
+        Optional<AgentSpec> specOpt = agentRepo.getSpec(tenantId, agentName, pinnedVersion);
+        if (specOpt.isEmpty()) {
+            specOpt = gitopsService.getDevBranch(agentName, "main");
+        }
+        HooksConfig hooks = specOpt.map(AgentSpec::hooks).orElse(HooksConfig.empty());
+
+        // Pre-Invocation Hook Interception
+        PreInvocationOutcome preInv = hookEngine.evaluatePreInvocation(hooks, request.prompt(), null);
+        String effectivePrompt = preInv.effectivePrompt();
+
         RunRepository.RunRecord initialRecord = new RunRepository.RunRecord(
             runId, tenantId, agentName, pinnedVersion, env,
-            "RUNNING", "TEMPORAL", request.prompt(), null,
+            "RUNNING", "TEMPORAL", effectivePrompt, null,
             0, 0, 0.0, Instant.now(), null
         );
         runRepo.createRun(initialRecord);
@@ -392,8 +412,19 @@ public class AgentApiController {
             runId, 1, "ingress", "{\"state\":\"STARTED\",\"agent\":\"" + agentName + "\"}", "[]", Instant.now()
         ));
 
-        // Evaluate if prompt requires Human-in-the-Loop approval
-        boolean requiresApproval = request.prompt().toLowerCase().contains("refund")
+        if (preInv.ragContextInjected() || !preInv.appliedInjections().isEmpty()) {
+            checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                runId, 2, "pre_invocation_hook",
+                "{\"state\":\"HOOK_INJECTED\",\"injections\":[\"" + String.join("\",\"", preInv.appliedInjections()) + "\"]}",
+                "[]", Instant.now()
+            ));
+        }
+
+        // Evaluate if prompt triggers pre-tool hook actions or human approval
+        PreToolOutcome preToolCheck = hookEngine.evaluatePreTool(hooks, request.prompt(), Map.of());
+        boolean isDenied = preToolCheck instanceof PreToolOutcome.Denied;
+        boolean requiresApproval = (preToolCheck instanceof PreToolOutcome.RequiresApproval)
+            || request.prompt().toLowerCase().contains("refund")
             || request.prompt().toLowerCase().contains("delete")
             || request.prompt().toLowerCase().contains("destroy")
             || request.prompt().toLowerCase().contains("approve");
@@ -401,7 +432,13 @@ public class AgentApiController {
         CompletableFuture.runAsync(() -> {
             try {
                 Thread.sleep(60);
-                if (requiresApproval) {
+                if (isDenied) {
+                    String reason = ((PreToolOutcome.Denied) preToolCheck).reason();
+                    runRepo.updateRunOutcome(runId, "FAILED", null, 0, 10, 0.0);
+                    checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                        runId, 2, "hook_denied", "{\"state\":\"DENIED_BY_HOOK\",\"reason\":\"" + reason + "\"}", "[]", Instant.now()
+                    ));
+                } else if (requiresApproval) {
                     runRepo.updateRunStatus(runId, "WAITING_APPROVAL");
                     checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
                         runId, 2, "approval_gate", "{\"state\":\"WAITING_HUMAN_APPROVAL\"}", "[]", Instant.now()
@@ -411,11 +448,19 @@ public class AgentApiController {
                         runId, 2, "execution_step", "{\"state\":\"PROCESSING\"}", "[]", Instant.now()
                     ));
                     Thread.sleep(80);
-                    String output = "Agent [" + agentName + "@v" + pinnedVersion + "] completed task: " + request.prompt();
-                    runRepo.updateRunOutcome(runId, "COMPLETED", output, 120, 250, 0.002);
-                    checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
-                        runId, 3, "completion", "{\"state\":\"COMPLETED\"}", "[]", Instant.now()
-                    ));
+                    StopOutcome stopOutcome = hookEngine.evaluateStop(hooks, "COMPLETED", true);
+                    if (stopOutcome instanceof StopOutcome.Blocked blocked) {
+                        runRepo.updateRunOutcome(runId, "FAILED", null, 0, 50, 0.0);
+                        checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                            runId, 3, "stop_blocked", "{\"state\":\"STOP_HOOK_BLOCKED\",\"reason\":\"" + blocked.reason() + "\"}", "[]", Instant.now()
+                        ));
+                    } else {
+                        String output = "Agent [" + agentName + "@v" + pinnedVersion + "] completed task: " + effectivePrompt;
+                        runRepo.updateRunOutcome(runId, "COMPLETED", output, 120, 250, 0.002);
+                        checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                            runId, 3, "completion", "{\"state\":\"COMPLETED\"}", "[]", Instant.now()
+                        ));
+                    }
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -537,6 +582,84 @@ public class AgentApiController {
             }
         });
         return emitter;
+    }
+
+    public record ExecuteToolRequest(
+        String toolName,
+        @Nullable Map<String, Object> arguments,
+        @Nullable String runId,
+        @Nullable String userId,
+        @Nullable String userToken
+    ) {}
+
+    public record ExecuteToolResponse(
+        String toolName,
+        String status, // "EXECUTED", "DENIED", "WAITING_APPROVAL"
+        @Nullable Object output,
+        boolean secretsRedacted,
+        List<String> auditLogs,
+        @Nullable String reason
+    ) {}
+
+    /**
+     * Executes a tool with deterministic Lifecycle Hook gating (PreTool, PostTool, Secret Redaction).
+     */
+    @PostMapping("/agents/{name}/tools/execute")
+    public ResponseEntity<ExecuteToolResponse> executeToolWithHooks(
+        @PathVariable("name") String agentName,
+        @RequestBody ExecuteToolRequest request
+    ) {
+        String version = gitopsService.getProdHead(agentName)
+            .map(GitOpsSyncService.ProdHead::currentVersion)
+            .orElse("1.0.0");
+        Optional<AgentSpec> specOpt = agentRepo.getSpec("default-tenant", agentName, version);
+        if (specOpt.isEmpty()) {
+            specOpt = gitopsService.getDevBranch(agentName, "main");
+        }
+        HooksConfig hooks = specOpt.map(AgentSpec::hooks).orElse(HooksConfig.empty());
+
+        Map<String, Object> args = request.arguments() != null
+            ? new java.util.HashMap<>(request.arguments())
+            : new java.util.HashMap<>();
+
+        // 1. PreTool Hook Interception
+        PreToolOutcome preOutcome = hookEngine.evaluatePreTool(hooks, request.toolName(), args);
+
+        if (preOutcome instanceof PreToolOutcome.Denied denied) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ExecuteToolResponse(
+                request.toolName(), "DENIED", null, false, List.of(), denied.reason()
+            ));
+        }
+
+        if (preOutcome instanceof PreToolOutcome.RequiresApproval req) {
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(new ExecuteToolResponse(
+                request.toolName(), "WAITING_APPROVAL", null, false, List.of(), req.reason()
+            ));
+        }
+
+        if (preOutcome instanceof PreToolOutcome.Rewritten rewritten) {
+            args.putAll(rewritten.modifiedArguments());
+        }
+
+        // 2. Tool Execution (mocked or dispatched)
+        String rawOutput;
+        if (args.containsKey("mockOutput")) {
+            rawOutput = String.valueOf(args.get("mockOutput"));
+        } else {
+            rawOutput = "Tool [" + request.toolName() + "] completed successfully with args: " + args;
+        }
+
+        // 3. PostTool Hook Interception (Secret Scrubbing & Audit Logging)
+        PostToolOutcome postOutcome = hookEngine.evaluatePostTool(hooks, request.toolName(), rawOutput);
+
+        return ResponseEntity.ok(new ExecuteToolResponse(
+            request.toolName(),
+            "EXECUTED",
+            postOutcome.sanitizedOutput(),
+            postOutcome.secretsRedacted(),
+            postOutcome.auditLogs(),
+            null
+        ));
     }
 
     public record RAGSearchRequest(

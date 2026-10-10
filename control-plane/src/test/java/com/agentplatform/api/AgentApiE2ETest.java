@@ -349,4 +349,87 @@ class AgentApiE2ETest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.results[?(@.documentId == 'doc-board-secrets')]").exists());
     }
+
+    @Test
+    void shouldEnforceLifecycleHooksOnToolExecution() throws Exception {
+        String agentName = "security-guard-agent";
+        String yaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: security-guard-agent
+              version: "1.0.0"
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            hooks:
+              preToolUse:
+                - matcher: "bash|terminal|exec"
+                  action: "DENY"
+                  reason: "Direct terminal execution is strictly prohibited by security policy"
+                - matcher: "payment:transfer"
+                  action: "ASK_APPROVAL"
+                  reason: "Transfers require human operator signoff"
+              postToolUse:
+                - matcher: ".*"
+                  action: "REDACT_SECRETS"
+            steps:
+              - id: run
+                modelClass: default
+            """;
+
+        AgentSpec spec = SpecParser.parseYaml(yaml);
+        gitopsService.deployToDev("main", spec);
+        gitopsService.setProdHead(agentName, "1.0.0", "sha_sec_100");
+
+        // 1. Tool execution DENIED by pre-tool policy
+        String deniedRequest = """
+            {
+              "toolName": "bash_exec",
+              "arguments": {"cmd": "rm -rf /"}
+            }
+            """;
+
+        mockMvc.perform(post("/v1/agents/security-guard-agent/tools/execute")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(deniedRequest))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.status").value("DENIED"))
+            .andExpect(jsonPath("$.reason").value(org.hamcrest.Matchers.containsString("strictly prohibited")));
+
+        // 2. Tool execution requires Human Approval
+        String approvalRequest = """
+            {
+              "toolName": "payment:transfer",
+              "arguments": {"amount": 25000}
+            }
+            """;
+
+        mockMvc.perform(post("/v1/agents/security-guard-agent/tools/execute")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(approvalRequest))
+            .andExpect(status().isAccepted())
+            .andExpect(jsonPath("$.status").value("WAITING_APPROVAL"))
+            .andExpect(jsonPath("$.reason").value(org.hamcrest.Matchers.containsString("signoff")));
+
+        // 3. Tool execution ALLOWED + Post-tool secret redaction
+        String redactRequest = """
+            {
+              "toolName": "cloud_diagnostics",
+              "arguments": {
+                "mockOutput": "AWS_KEY=AKIAIOSFODNN7EXAMPLE and Auth=Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.t-ae"
+              }
+            }
+            """;
+
+        mockMvc.perform(post("/v1/agents/security-guard-agent/tools/execute")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(redactRequest))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("EXECUTED"))
+            .andExpect(jsonPath("$.secretsRedacted").value(true))
+            .andExpect(jsonPath("$.output").value(org.hamcrest.Matchers.containsString("[REDACTED_AWS_KEY]")))
+            .andExpect(jsonPath("$.output").value(org.hamcrest.Matchers.containsString("Bearer [REDACTED_TOKEN]")));
+    }
 }

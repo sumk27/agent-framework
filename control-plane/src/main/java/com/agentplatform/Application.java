@@ -88,4 +88,9 @@ public class Application {
     ) {
         return new com.agentplatform.rag.retrieval.HybridRAGSearchEngine(vectorStore, lexicalStore);
     }
+
+    @Bean
+    public com.agentplatform.orchestration.hooks.HookExecutionEngine hookExecutionEngine() {
+        return new com.agentplatform.orchestration.hooks.HookExecutionEngine();
+    }
 }

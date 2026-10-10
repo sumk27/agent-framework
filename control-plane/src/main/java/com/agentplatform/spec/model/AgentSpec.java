@@ -41,7 +41,10 @@ public record AgentSpec(
     VerificationConfig verification,
     
     @Valid
-    TelemetryConfig telemetry
+    TelemetryConfig telemetry,
+
+    @Valid
+    HooksConfig hooks
 ) {
     public AgentSpec {
         apiVersion = (apiVersion == null || apiVersion.isBlank()) ? "agentplatform.io/v1alpha1" : apiVersion;
@@ -54,5 +57,6 @@ public record AgentSpec(
         tools = tools == null ? ToolCollectionDef.empty() : tools;
         verification = verification == null ? VerificationConfig.empty() : verification;
         telemetry = telemetry == null ? TelemetryConfig.defaultEnabled() : telemetry;
+        hooks = hooks == null ? HooksConfig.empty() : hooks;
     }
 }

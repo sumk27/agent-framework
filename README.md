@@ -290,4 +290,13 @@ curl http://localhost:8080/health
 | `redis` | Session Leases & Locks | `6379:6379` | Redis 7.4 Alpine |
 | `kafka` | Execution Event Stream | `9092:9092` | Apache Kafka 3.9 (KRaft) |
 | `dynamodb-local` | Cluster Config & RBAC | `8000:8000` | Amazon DynamoDB Local |
+| `redis-commander` | Redis Management UI | `8085:8081` | Redis Commander (Web) |
+| `kafka-ui` | Kafka Cluster & Topic UI | `8086:8080` | Kafka UI (Web) |
+| `dynamodb-admin` | DynamoDB Explorer UI | `8087:8001` | DynamoDB Admin (Web) |
+
+#### 🖥️ Infrastructure Management Web Dashboards
+- **Redis Commander**: [http://localhost:8085](http://localhost:8085) - Inspect Redis keys, TTLs, session leases, and distributed locks.
+- **Kafka UI**: [http://localhost:8086](http://localhost:8086) - Explore Kafka brokers, topics (`agent-run-results-v1`), consumer groups, and messages.
+- **DynamoDB Admin**: [http://localhost:8087](http://localhost:8087) - Browse DynamoDB tables, Single-Table items, PK/SK records, and execute scans/queries.
+
 
