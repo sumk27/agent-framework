@@ -9,6 +9,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * GitOps Synchronization & Concurrency Service.
  * Implements Git-like first-to-prod concurrency across a cluster of nodes.
@@ -16,6 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * local in-memory fallback for standalone nodes.
  */
 public class GitOpsSyncService {
+
+    private static final Logger log = LoggerFactory.getLogger(GitOpsSyncService.class);
 
     public record ProdHead(
         String agentName,
@@ -92,8 +97,9 @@ public class GitOpsSyncService {
             try {
                 String yaml = SpecParser.toYaml(spec);
                 configStore.set("dev_branch:" + agentName + ":" + branchName, yaml);
+                log.info("Propagated dev branch '{}/{}' to ClusterConfigStore", agentName, branchName);
             } catch (Exception e) {
-                // fall back to local map
+                log.warn("Failed to propagate dev branch '{}/{}' to ClusterConfigStore: {}", agentName, branchName, e.getMessage(), e);
             }
         }
     }
@@ -105,9 +111,10 @@ public class GitOpsSyncService {
                 try {
                     AgentSpec spec = SpecParser.parseYaml(yamlOpt.get());
                     devBranches.computeIfAbsent(agentName, k -> new ConcurrentHashMap<>()).put(branchName, spec);
+                    log.info("Retrieved dev branch '{}/{}' from ClusterConfigStore", agentName, branchName);
                     return Optional.of(spec);
                 } catch (Exception e) {
-                    // fall back to local map
+                    log.warn("Failed to parse dev branch '{}/{}' YAML from ClusterConfigStore: {}", agentName, branchName, e.getMessage(), e);
                 }
             }
         }

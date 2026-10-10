@@ -282,6 +282,7 @@ curl http://localhost:8080/health
 #### Cluster Service Topology
 | Service | Role | Ports | Technology |
 | :--- | :--- | :--- | :--- |
+| `web-ui` | Agent Platform Studio & Dashboard | `3000:80` | React 18 + Vite + Tailwind CSS |
 | `load-balancer` | Ingress & SSE Proxy | `8080:8080` | Nginx 1.27 Alpine |
 | `control-plane-1` | Control Node 1 | `8081:8080` | Java 25 LTS + Spring Boot 4 |
 | `control-plane-2` | Control Node 2 | `8082:8080` | Java 25 LTS + Spring Boot 4 |
@@ -294,9 +295,11 @@ curl http://localhost:8080/health
 | `kafka-ui` | Kafka Cluster & Topic UI | `8086:8080` | Kafka UI (Web) |
 | `dynamodb-admin` | DynamoDB Explorer UI | `8087:8001` | DynamoDB Admin (Web) |
 
-#### 🖥️ Infrastructure Management Web Dashboards
+#### 🖥️ Web Dashboards & User Interfaces
+- **Agent Platform Studio & UI**: [http://localhost:3000](http://localhost:3000) - Full-scope developer and operator portal (Spec Studio, Live SSE Chat, Run Inspector with HITL Approvals, GitOps Dev/Prod Promotion, Hybrid RAG Explorer, and Cluster Metrics).
 - **Redis Commander**: [http://localhost:8085](http://localhost:8085) - Inspect Redis keys, TTLs, session leases, and distributed locks.
 - **Kafka UI**: [http://localhost:8086](http://localhost:8086) - Explore Kafka brokers, topics (`agent-run-results-v1`), consumer groups, and messages.
 - **DynamoDB Admin**: [http://localhost:8087](http://localhost:8087) - Browse DynamoDB tables, Single-Table items, PK/SK records, and execute scans/queries.
+
 
 

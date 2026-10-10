@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * In-Memory / Dev repository implementation for AgentSpecs, Runs, and Checkpoints.
  * Enables instant zero-dependency testing and rapid local development.
  */
-public class InMemoryStorage implements AgentRepository, RunRepository, CheckpointStore {
+public class InMemoryStorage implements PlatformStorage {
 
     // (tenantId, agentName, version) -> AgentSpec
     private final Map<String, AgentSpec> specStore = new ConcurrentHashMap<>();

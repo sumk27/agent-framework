@@ -221,6 +221,22 @@ services:
     networks:
       - agent-cluster-net
 
+  # =========================================================================
+  # Project UI (Vite + React Control Plane Dashboard)
+  # =========================================================================
+
+  web-ui:
+    build:
+      context: ./web-ui
+      dockerfile: Dockerfile
+    container_name: agent-web-ui
+    ports:
+      - "3000:80"
+    depends_on:
+      - load-balancer
+    networks:
+      - agent-cluster-net
+
 networks:
   agent-cluster-net:
     driver: bridge

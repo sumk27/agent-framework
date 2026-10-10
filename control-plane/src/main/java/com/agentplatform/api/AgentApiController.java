@@ -4,6 +4,8 @@ import com.agentplatform.lifecycle.GitOpsSyncService;
 import com.agentplatform.lifecycle.PreDeploymentHealthValidationException;
 import com.agentplatform.lifecycle.PromotionConflictException;
 import com.agentplatform.lifecycle.SessionRouter;
+import com.agentplatform.messaging.ExecutionEventRecord;
+import com.agentplatform.messaging.RunResultPublisher;
 import com.agentplatform.repository.AgentRepository;
 import com.agentplatform.repository.CheckpointStore;
 import com.agentplatform.repository.RunRepository;
@@ -62,6 +64,7 @@ public class AgentApiController {
     private final LexicalStore lexicalStore;
     private final DeltaStateStore deltaStateStore;
     private final HookExecutionEngine hookEngine;
+    private final RunResultPublisher eventPublisher;
 
     public AgentApiController(
         AgentRepository agentRepo,
@@ -74,7 +77,8 @@ public class AgentApiController {
         VectorStore vectorStore,
         LexicalStore lexicalStore,
         DeltaStateStore deltaStateStore,
-        HookExecutionEngine hookEngine
+        HookExecutionEngine hookEngine,
+        RunResultPublisher eventPublisher
     ) {
         this.agentRepo = agentRepo;
         this.runRepo = runRepo;
@@ -87,6 +91,7 @@ public class AgentApiController {
         this.lexicalStore = lexicalStore;
         this.deltaStateStore = deltaStateStore;
         this.hookEngine = hookEngine;
+        this.eventPublisher = eventPublisher;
     }
 
     public record ChatCompletionRequest(
@@ -438,6 +443,11 @@ public class AgentApiController {
                     checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
                         runId, 2, "hook_denied", "{\"state\":\"DENIED_BY_HOOK\",\"reason\":\"" + reason + "\"}", "[]", Instant.now()
                     ));
+                    eventPublisher.publishRunResult(new ExecutionEventRecord(
+                        UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
+                        "FAILED", effectivePrompt, "", 0, 10, 0.0, reason, Instant.now(),
+                        Map.of("reason", reason)
+                    ));
                 } else if (requiresApproval) {
                     runRepo.updateRunStatus(runId, "WAITING_APPROVAL");
                     checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
@@ -454,11 +464,21 @@ public class AgentApiController {
                         checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
                             runId, 3, "stop_blocked", "{\"state\":\"STOP_HOOK_BLOCKED\",\"reason\":\"" + blocked.reason() + "\"}", "[]", Instant.now()
                         ));
+                        eventPublisher.publishRunResult(new ExecutionEventRecord(
+                            UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
+                            "FAILED", effectivePrompt, "", 0, 50, 0.0, blocked.reason(), Instant.now(),
+                            Map.of("blockedBy", "STOP_HOOK")
+                        ));
                     } else {
                         String output = "Agent [" + agentName + "@v" + pinnedVersion + "] completed task: " + effectivePrompt;
                         runRepo.updateRunOutcome(runId, "COMPLETED", output, 120, 250, 0.002);
                         checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
                             runId, 3, "completion", "{\"state\":\"COMPLETED\"}", "[]", Instant.now()
+                        ));
+                        eventPublisher.publishRunResult(new ExecutionEventRecord(
+                            UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
+                            "COMPLETED", effectivePrompt, output, 120, 250, 0.002, null, Instant.now(),
+                            Map.of("sessionId", sessionId)
                         ));
                     }
                 }
@@ -523,11 +543,24 @@ public class AgentApiController {
             checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
                 runId, 3, "human_approved", "{\"approved\":true,\"comments\":\"" + (request.comments() != null ? request.comments() : "") + "\"}", "[]", Instant.now()
             ));
+            eventPublisher.publishRunResult(new ExecutionEventRecord(
+                UUID.randomUUID().toString(), runId, runOpt.get().tenantId(), runOpt.get().agentName(),
+                runOpt.get().agentVersion(), runOpt.get().environment(), "COMPLETED", runOpt.get().inputPrompt(),
+                "Approved: Action executed successfully", 150, 450, 0.003, null, Instant.now(),
+                Map.of("humanApproval", "true")
+            ));
             return ResponseEntity.ok(new ApprovalResponse(runId, "COMPLETED", "Human approval granted and workflow completed."));
         } else {
-            runRepo.updateRunOutcome(runId, "REJECTED", "Rejected by human operator: " + (request.comments() != null ? request.comments() : ""), 50, 200, 0.001);
+            String rejectMsg = "Rejected by human operator: " + (request.comments() != null ? request.comments() : "");
+            runRepo.updateRunOutcome(runId, "REJECTED", rejectMsg, 50, 200, 0.001);
             checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
                 runId, 3, "human_rejected", "{\"approved\":false,\"comments\":\"" + (request.comments() != null ? request.comments() : "") + "\"}", "[]", Instant.now()
+            ));
+            eventPublisher.publishRunResult(new ExecutionEventRecord(
+                UUID.randomUUID().toString(), runId, runOpt.get().tenantId(), runOpt.get().agentName(),
+                runOpt.get().agentVersion(), runOpt.get().environment(), "REJECTED", runOpt.get().inputPrompt(),
+                rejectMsg, 50, 200, 0.001, rejectMsg, Instant.now(),
+                Map.of("humanApproval", "false")
             ));
             return ResponseEntity.ok(new ApprovalResponse(runId, "REJECTED", "Human operator rejected the action."));
         }

@@ -17,3 +17,6 @@ target/
 .idea/
 *.iml
 
+
+web-ui/node_modules
+web-ui/dist
