@@ -23,10 +23,26 @@ import java.util.*;
 public class AuthController {
 
     public record TokenExchangeRequest(
-        String credential,
+        @Nullable String credential,
+        @Nullable String username,
+        @Nullable String password,
         @Nullable String redirectUri,
         @Nullable String tenantId
-    ) {}
+    ) {
+        public TokenExchangeRequest(String credential, @Nullable String redirectUri, @Nullable String tenantId) {
+            this(credential, null, null, redirectUri, tenantId);
+        }
+
+        public String resolveCredential() {
+            if (credential != null && !credential.isBlank()) {
+                return credential;
+            }
+            if (username != null && password != null) {
+                return username + ":" + password;
+            }
+            return "";
+        }
+    }
 
     public record UpdateGroupsRequest(
         List<String> groups
@@ -98,7 +114,7 @@ public class AuthController {
             AuthResult result = userManagementService.authenticateAndProvision(
                 request.tenantId() != null ? request.tenantId() : "default-tenant",
                 providerId,
-                request.credential(),
+                request.resolveCredential(),
                 request.redirectUri()
             );
             return ResponseEntity.ok(result);

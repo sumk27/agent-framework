@@ -386,6 +386,12 @@ public class ClickHouseRunResultConsumer {
             .toList();
     }
 
+    public Optional<AgentSnapshotRecord> getLatestSnapshot(String agentName) {
+        return ingestedSnapshots.stream()
+            .filter(s -> s.agentName().equalsIgnoreCase(agentName))
+            .reduce((first, second) -> second);
+    }
+
     public int getIngestedSnapshotCount() {
         return ingestedSnapshots.size();
     }

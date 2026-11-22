@@ -11,19 +11,20 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Intelligent Session Router with In-Flight Session Pinning.
- * Guarantees that active multi-turn sessions remain pinned to the exact AgentSpec version
+ * Guarantees that active multi-turn sessions remain pinned to the exact
+ * AgentSpec version
  * they started on, preventing mid-conversation crashes during live deployments.
  * Backed by Redis Cluster (EphemeralStateStore) with local in-memory fallback.
  */
 public class SessionRouter {
 
     public record SessionLease(
-        String sessionId,
-        String agentName,
-        String pinnedVersion,
-        long createdAtMs,
-        long lastAccessMs
-    ) {}
+            String sessionId,
+            String agentName,
+            String pinnedVersion,
+            long createdAtMs,
+            long lastAccessMs) {
+    }
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SessionRouter.class);
 
@@ -46,8 +47,9 @@ public class SessionRouter {
 
     public void setCanary(String agentName, CanaryTrafficManager canary) {
         canary.addTripListener(reason -> {
-            log.warn("Canary circuit breaker automatically tripped for agent '{}': {}. Reverting 100% traffic to stable version '{}'",
-                agentName, reason, canary.getStableVersion());
+            log.warn(
+                    "Canary circuit breaker automatically tripped for agent '{}': {}. Reverting 100% traffic to stable version '{}'",
+                    agentName, reason, canary.getStableVersion());
         });
         canaryManagers.put(agentName, canary);
     }
@@ -61,18 +63,20 @@ public class SessionRouter {
     }
 
     /**
-     * Resolves the target agent version for a request considering VersionMigrationPolicy.
-     * If an existing session is pinned to an older version and a new active version has been deployed:
+     * Resolves the target agent version for a request considering
+     * VersionMigrationPolicy.
+     * If an existing session is pinned to an older version and a new active version
+     * has been deployed:
      * - PIN_TO_OLD (default): retains the pinned older version until completion.
      * - RESTART_WITH_NEW: re-pins the session to the new active version.
-     * - TRANSFER_TO_NEW: re-pins the session to the new active version for live DAG transfer.
+     * - TRANSFER_TO_NEW: re-pins the session to the new active version for live DAG
+     * transfer.
      */
     public String resolveVersion(
-        String sessionId,
-        String agentName,
-        String activeProdVersion,
-        @Nullable AgentRepository agentRepo
-    ) {
+            String sessionId,
+            String agentName,
+            String activeProdVersion,
+            @Nullable AgentRepository agentRepo) {
         String existingPinned = null;
         if (ephemeralStore != null) {
             existingPinned = ephemeralStore.getSessionPinnedVersion(sessionId, agentName).orElse(null);
@@ -93,7 +97,7 @@ public class SessionRouter {
                 if (newSpecOpt.isPresent()) {
                     var policy = newSpecOpt.get().migrationPolicy();
                     if (policy == com.agentplatform.spec.model.VersionMigrationPolicy.RESTART_WITH_NEW ||
-                        policy == com.agentplatform.spec.model.VersionMigrationPolicy.TRANSFER_TO_NEW) {
+                            policy == com.agentplatform.spec.model.VersionMigrationPolicy.TRANSFER_TO_NEW) {
                         pinSession(sessionId, agentName, activeProdVersion);
                         return activeProdVersion;
                     }
@@ -112,11 +116,13 @@ public class SessionRouter {
         if (ephemeralStore != null) {
             ephemeralStore.pinSessionVersion(sessionId, agentName, version, Duration.ofHours(24));
         }
-        localFallback.put(sessionId, new SessionLease(sessionId, agentName, version, System.currentTimeMillis(), System.currentTimeMillis()));
+        localFallback.put(sessionId, new SessionLease(sessionId, agentName, version, System.currentTimeMillis(),
+                System.currentTimeMillis()));
     }
 
     /**
-     * Resolves the target agent version for a request (defaults to PIN_TO_OLD on conflict).
+     * Resolves the target agent version for a request (defaults to PIN_TO_OLD on
+     * conflict).
      */
     public String resolveVersion(String sessionId, String agentName, String activeProdVersion) {
         return resolveVersion(sessionId, agentName, activeProdVersion, null);

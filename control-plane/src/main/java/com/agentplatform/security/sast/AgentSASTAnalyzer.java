@@ -60,6 +60,17 @@ public class AgentSASTAnalyzer {
         public boolean hasCriticalOrHigh() {
             return findings.stream().anyMatch(f -> f.severity() == Severity.CRITICAL || f.severity() == Severity.HIGH);
         }
+
+        public boolean isAllowed() {
+            return passed;
+        }
+    }
+
+    /**
+     * Analyzes an AgentSpec against security vulnerabilities.
+     */
+    public SASTReport analyze(AgentSpec spec) {
+        return analyze(spec, Map.of());
     }
 
     /**

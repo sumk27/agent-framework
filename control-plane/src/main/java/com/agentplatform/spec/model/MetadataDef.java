@@ -8,33 +8,26 @@ import java.util.List;
  * Immutable metadata describing an agent.
  */
 public record MetadataDef(
-    @NotBlank(message = "Agent name must not be blank")
-    String name,
-    
-    @NotBlank(message = "Version must not be blank")
-    String version,
-    
-    @JsonProperty("baseVersion")
-    String baseVersion,
-    
-    String environment,
-    String author,
-    String description,
-    List<String> tags,
-    
-    @JsonProperty("migrationPolicy")
-    @org.jspecify.annotations.Nullable
-    VersionMigrationPolicy migrationPolicy
-) {
-    public MetadataDef(
-        String name,
-        String version,
-        String baseVersion,
+        @NotBlank(message = "Agent name must not be blank") String name,
+
+        @NotBlank(message = "Version must not be blank") String version,
+
+        @JsonProperty("baseVersion") String baseVersion,
+
         String environment,
         String author,
         String description,
-        List<String> tags
-    ) {
+        List<String> tags,
+
+        @JsonProperty("migrationPolicy") @org.jspecify.annotations.Nullable VersionMigrationPolicy migrationPolicy) {
+    public MetadataDef(
+            String name,
+            String version,
+            String baseVersion,
+            String environment,
+            String author,
+            String description,
+            List<String> tags) {
         this(name, version, baseVersion, environment, author, description, tags, null);
     }
 

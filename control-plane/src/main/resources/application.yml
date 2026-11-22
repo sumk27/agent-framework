@@ -55,21 +55,25 @@ agentplatform:
         email: ${STATIC_ADMIN_EMAIL:admin@company.com}
         name: ${STATIC_ADMIN_NAME:System Administrator}
         is-system-admin: true
+        groups: ["platform-admin", "admins"]
       write:
         username: ${STATIC_WRITE_USERNAME:writer}
         password: ${STATIC_WRITE_PASSWORD:write123}
         email: ${STATIC_WRITE_EMAIL:writer@company.com}
         name: ${STATIC_WRITE_NAME:Spec Author}
+        groups: ["engineering", "spec-writer", "operator"]
       execute:
         username: ${STATIC_EXEC_USERNAME:executor}
         password: ${STATIC_EXEC_PASSWORD:exec123}
         email: ${STATIC_EXEC_EMAIL:executor@company.com}
         name: ${STATIC_EXEC_NAME:Workflow Operator}
+        groups: ["operator", "executor"]
       read:
         username: ${STATIC_READ_USERNAME:reader}
         password: ${STATIC_READ_PASSWORD:read123}
         email: ${STATIC_READ_EMAIL:reader@company.com}
         name: ${STATIC_READ_NAME:Platform Viewer}
+        groups: ["viewer", "reader"]
     google:
       client-id: ${GOOGLE_CLIENT_ID:}
       client-secret: ${GOOGLE_CLIENT_SECRET:}
