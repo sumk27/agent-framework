@@ -32,6 +32,8 @@ public class AgentRuntimeController {
     private final SessionRouter sessionRouter;
     private final LLMProviderService llmService;
     private final OpenTelemetryGenAIService telemetryService;
+    private final @Nullable ToolExecutionController toolExecutionController;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
 
     public AgentRuntimeController(
         AgentRepository agentRepo,
@@ -40,11 +42,25 @@ public class AgentRuntimeController {
         LLMProviderService llmService,
         OpenTelemetryGenAIService telemetryService
     ) {
+        this(agentRepo, gitopsService, sessionRouter, llmService, telemetryService, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AgentRuntimeController(
+        AgentRepository agentRepo,
+        GitOpsSyncService gitopsService,
+        SessionRouter sessionRouter,
+        LLMProviderService llmService,
+        OpenTelemetryGenAIService telemetryService,
+        @org.springframework.beans.factory.annotation.Autowired(required = false)
+        @Nullable ToolExecutionController toolExecutionController
+    ) {
         this.agentRepo = agentRepo;
         this.gitopsService = gitopsService;
         this.sessionRouter = sessionRouter;
         this.llmService = llmService;
         this.telemetryService = telemetryService;
+        this.toolExecutionController = toolExecutionController;
     }
 
     public record ChatCompletionRequest(
@@ -93,6 +109,10 @@ public class AgentRuntimeController {
         if (specOpt.isEmpty()) {
             specOpt = gitopsService.getDevBranch(agentName, "main");
         }
+        if (specOpt.isEmpty()) {
+            List<AgentSpec> all = agentRepo.listAllSpecs("default-tenant");
+            specOpt = all.stream().filter(s -> s.metadata().name().equalsIgnoreCase(agentName)).findFirst();
+        }
         ModelClassDef modelClass = specOpt
             .flatMap(s -> s.modelClasses().values().stream().findFirst())
             .orElseGet(() -> {
@@ -108,23 +128,36 @@ public class AgentRuntimeController {
                 return new ModelClassDef("openai", "gpt-4o-mini", 0.7, 1.0, 1000, List.of(), null);
             });
 
-        String resolvedSystemPrompt = specOpt.map(s -> {
-            if (s.instructions() != null && !s.instructions().isBlank()) {
-                return s.instructions();
-            }
-            if (!s.steps().isEmpty() && s.steps().get(0).systemPrompt() != null) {
-                return s.steps().get(0).systemPrompt();
-            }
-            return null;
-        }).orElse(null);
+        String resolvedSystemPrompt = resolveSystemPrompt(agentName, specOpt);
 
         Double stepTemp = specOpt
             .flatMap(s -> s.steps().stream().filter(st -> st.temperature() != null).map(com.agentplatform.spec.model.StepDef::temperature).findFirst())
             .orElse(null);
         double temp = request.temperature() != null ? request.temperature() :
             (stepTemp != null ? stepTemp : modelClass.effectiveTemperature());
+        List<Map<String, Object>> toolsList = buildToolDefinitions(specOpt);
+        java.util.function.BiFunction<String, Map<String, Object>, String> toolExecutor = null;
+        if (toolExecutionController != null) {
+            toolExecutor = (tName, tArgs) -> {
+                try {
+                    ToolExecutionController.ExecuteToolRequest req = new ToolExecutionController.ExecuteToolRequest(
+                        tName, tArgs, "chat_" + UUID.randomUUID().toString().substring(0, 8), null, null
+                    );
+                    ResponseEntity<ToolExecutionController.ExecuteToolResponse> resp = toolExecutionController.executeToolWithHooks(agentName, req);
+                    if (resp.getBody() != null && resp.getBody().output() != null) {
+                        return String.valueOf(resp.getBody().output());
+                    }
+                    return "{}";
+                } catch (Exception e) {
+                    return "{\"error\": \"" + e.getMessage() + "\"}";
+                }
+            };
+        }
+
         LLMRequest baseReq = new LLMRequest(
-            userQuery, request.messages(), modelClass, resolvedSystemPrompt, temp, 1000
+            userQuery, request.messages(), modelClass, resolvedSystemPrompt, temp, 1000,
+            toolsList.isEmpty() ? null : toolsList,
+            toolExecutor
         );
 
         Map<String, Object> outputSchema = specOpt
@@ -170,7 +203,8 @@ public class AgentRuntimeController {
     public SseEmitter streamAgent(
         @PathVariable("name") String agentName,
         @RequestParam("prompt") String prompt,
-        @RequestParam(value = "sessionId", required = false) @Nullable String sessionId
+        @RequestParam(value = "sessionId", required = false) @Nullable String sessionId,
+        @RequestParam(value = "history", required = false) @Nullable String historyJson
     ) {
         SseEmitter emitter = new SseEmitter(60_000L);
         String sessId = sessionId != null ? sessionId : UUID.randomUUID().toString();
@@ -184,6 +218,10 @@ public class AgentRuntimeController {
         if (specOpt.isEmpty()) {
             specOpt = gitopsService.getDevBranch(agentName, "main");
         }
+        if (specOpt.isEmpty()) {
+            List<AgentSpec> all = agentRepo.listAllSpecs("default-tenant");
+            specOpt = all.stream().filter(s -> s.metadata().name().equalsIgnoreCase(agentName)).findFirst();
+        }
         ModelClassDef modelClass = specOpt
             .flatMap(s -> s.modelClasses().values().stream().findFirst())
             .orElseGet(() -> new ModelClassDef("openai", "gpt-4o-mini", 0.7, 1.0, 1000, List.of(), null));
@@ -196,23 +234,60 @@ public class AgentRuntimeController {
             return emitter;
         }
 
-        String resolvedSystemPrompt = specOpt.map(s -> {
-            if (s.instructions() != null && !s.instructions().isBlank()) {
-                return s.instructions();
-            }
-            if (!s.steps().isEmpty() && s.steps().get(0).systemPrompt() != null) {
-                return s.steps().get(0).systemPrompt();
-            }
-            return null;
-        }).orElse(null);
+        String resolvedSystemPrompt = resolveSystemPrompt(agentName, specOpt);
 
         Double stepTempStream = specOpt
             .flatMap(s -> s.steps().stream().filter(st -> st.temperature() != null).map(com.agentplatform.spec.model.StepDef::temperature).findFirst())
             .orElse(null);
         double streamTemp = stepTempStream != null ? stepTempStream : modelClass.effectiveTemperature();
 
+        // 1. Sliding window history management (anti-bloat: keep only the last 4 turns)
+        List<Map<String, String>> chatMessages = new ArrayList<>();
+        if (historyJson != null && !historyJson.isBlank()) {
+            try {
+                String decoded = java.net.URLDecoder.decode(historyJson, java.nio.charset.StandardCharsets.UTF_8);
+                List<Map<String, String>> parsedHistory = objectMapper.readValue(decoded, new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, String>>>() {});
+                int startIdx = Math.max(0, parsedHistory.size() - 4);
+                chatMessages.addAll(parsedHistory.subList(startIdx, parsedHistory.size()));
+            } catch (Exception ignored) {}
+        }
+        chatMessages.add(Map.of("role", "user", "content", prompt));
+
+        // 2. Active tools scoped to this agent/step
+        List<Map<String, Object>> toolsList = buildToolDefinitions(specOpt);
+
+        // 3. Autonomous tool executor
+        java.util.function.BiFunction<String, Map<String, Object>, String> toolExecutor = null;
+        if (toolExecutionController != null) {
+            toolExecutor = (tName, tArgs) -> {
+                try {
+                    ToolExecutionController.ExecuteToolRequest req = new ToolExecutionController.ExecuteToolRequest(
+                        tName, tArgs, "stream_" + UUID.randomUUID().toString().substring(0, 8), null, null
+                    );
+                    ResponseEntity<ToolExecutionController.ExecuteToolResponse> resp = toolExecutionController.executeToolWithHooks(agentName, req);
+                    if (resp.getBody() != null && resp.getBody().output() != null) {
+                        return String.valueOf(resp.getBody().output());
+                    }
+                    return "{}";
+                } catch (Exception e) {
+                    return "{\"error\": \"" + e.getMessage() + "\"}";
+                }
+            };
+        }
+
+        LLMRequest streamReq = new LLMRequest(
+            prompt,
+            chatMessages,
+            modelClass,
+            resolvedSystemPrompt,
+            streamTemp,
+            1000,
+            toolsList.isEmpty() ? null : toolsList,
+            toolExecutor
+        );
+
         llmService.stream(
-            new LLMRequest(prompt, List.of(Map.of("role", "user", "content", prompt)), modelClass, resolvedSystemPrompt, streamTemp, 1000),
+            streamReq,
             chunk -> {
                 try {
                     emitter.send(SseEmitter.event().name("token").data(Map.of("chunk", chunk)));
@@ -232,5 +307,74 @@ public class AgentRuntimeController {
         );
 
         return emitter;
+    }
+
+    private List<Map<String, Object>> buildToolDefinitions(Optional<AgentSpec> specOpt) {
+        List<Map<String, Object>> toolsList = new ArrayList<>();
+        if (specOpt.isEmpty() || specOpt.get().tools() == null) {
+            return toolsList;
+        }
+        var tools = specOpt.get().tools();
+        if (tools.local() != null) {
+            for (var lt : tools.local()) {
+                Map<String, Object> params = (lt.parametersSchema() != null && !lt.parametersSchema().isEmpty())
+                    ? lt.parametersSchema()
+                    : Map.of("type", "object", "properties", Map.of(), "required", List.of());
+                toolsList.add(Map.of(
+                    "type", "function",
+                    "function", Map.of(
+                        "name", lt.name(),
+                        "description", lt.description() != null ? lt.description() : lt.name(),
+                        "parameters", params
+                    )
+                ));
+            }
+        }
+        if (tools.http() != null) {
+            for (var ht : tools.http()) {
+                Map<String, Object> params = (ht.parametersSchema() != null && !ht.parametersSchema().isEmpty())
+                    ? ht.parametersSchema()
+                    : Map.of("type", "object", "properties", Map.of(), "required", List.of());
+                toolsList.add(Map.of(
+                    "type", "function",
+                    "function", Map.of(
+                        "name", ht.name(),
+                        "description", ht.description() != null ? ht.description() : ht.name(),
+                        "parameters", params
+                    )
+                ));
+            }
+        }
+        return toolsList;
+    }
+
+    private String resolveSystemPrompt(String agentName, Optional<AgentSpec> specOpt) {
+        String baseInstructions = "";
+        if (specOpt.isPresent()) {
+            AgentSpec spec = specOpt.get();
+            if (spec.instructions() != null && !spec.instructions().isBlank()) {
+                baseInstructions = spec.instructions().strip();
+            } else if (!spec.steps().isEmpty() && spec.steps().get(0).systemPrompt() != null
+                    && !spec.steps().get(0).systemPrompt().isBlank()) {
+                baseInstructions = spec.steps().get(0).systemPrompt().strip();
+            } else {
+                List<String> tools = new ArrayList<>();
+                if (spec.tools() != null) {
+                    if (spec.tools().local() != null) spec.tools().local().forEach(t -> tools.add(t.name()));
+                    if (spec.tools().mcp() != null) spec.tools().mcp().forEach(t -> tools.add(t.name()));
+                    if (spec.tools().http() != null) spec.tools().http().forEach(t -> tools.add(t.name()));
+                }
+                String desc = spec.metadata() != null && spec.metadata().description() != null
+                        ? spec.metadata().description()
+                        : "Autonomous Enterprise AI Agent";
+                baseInstructions = "You are " + agentName + ", an enterprise AI assistant specializing in: " + desc + ".\n"
+                        + "Available tools: " + (tools.isEmpty() ? "none" : String.join(", ", tools)) + ".";
+            }
+        } else {
+            baseInstructions = "You are " + agentName + ", an enterprise AI assistant.";
+        }
+        return "CRITICAL LANGUAGE REQUIREMENT: You MUST ALWAYS converse, answer, and speak ONLY in the English language. Never speak or output German or any other language under any circumstance.\n"
+                + baseInstructions + "\n"
+                + "Always introduce yourself as " + agentName + " and respond politely, accurately, and exclusively in English.";
     }
 }

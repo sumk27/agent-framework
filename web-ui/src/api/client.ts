@@ -154,17 +154,43 @@ export class ApiClient {
     name: string,
     prompt: string,
     sessionId: string | undefined,
-    callbacks: {
+    callbacksOrHistory:
+      | {
+          onStatus?: (data: { state: string; agent: string }) => void;
+          onToken?: (token: string) => void;
+          onDone?: (data: { status: string; sessionId: string }) => void;
+          onError?: (err: unknown) => void;
+        }
+      | Array<{ role: string; content: string }>,
+    maybeCallbacks?: {
       onStatus?: (data: { state: string; agent: string }) => void;
       onToken?: (token: string) => void;
       onDone?: (data: { status: string; sessionId: string }) => void;
       onError?: (err: unknown) => void;
     }
   ): () => void {
+    let history: Array<{ role: string; content: string }> | undefined;
+    let callbacks: {
+      onStatus?: (data: { state: string; agent: string }) => void;
+      onToken?: (token: string) => void;
+      onDone?: (data: { status: string; sessionId: string }) => void;
+      onError?: (err: unknown) => void;
+    };
+
+    if (Array.isArray(callbacksOrHistory)) {
+      history = callbacksOrHistory;
+      callbacks = maybeCallbacks || {};
+    } else {
+      callbacks = callbacksOrHistory || {};
+    }
+
     const url = new URL(`${window.location.origin}/v1/agents/${name}/stream`);
     url.searchParams.set('prompt', prompt);
     if (sessionId) {
       url.searchParams.set('sessionId', sessionId);
+    }
+    if (history && history.length > 0) {
+      url.searchParams.set('history', encodeURIComponent(JSON.stringify(history)));
     }
 
     const eventSource = new EventSource(url.toString());

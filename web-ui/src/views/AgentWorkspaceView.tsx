@@ -268,7 +268,7 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
 
       {mode === 'run' && (
         <div>
-          {activeRunTab === 'chat' && <LiveChatView agentName={currentAgent.name} />}
+          {activeRunTab === 'chat' && <LiveChatView agentName={currentAgent.name} agent={currentAgent} />}
 
           {activeRunTab === 'runs' && <RunInspectorView agentName={currentAgent.name} />}
 

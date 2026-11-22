@@ -264,6 +264,46 @@ public class DefaultLLMProviderService implements LLMProviderService {
                 }
             }
 
+            if (!toolCalls.isEmpty() && request.toolExecutor() != null) {
+                List<Map<String, Object>> tcPayload = new ArrayList<>();
+                List<Map<String, String>> toolResponses = new ArrayList<>();
+                for (var tc : toolCalls) {
+                    Map<String, Object> argsMap = parseToolArguments(tc.argumentsJson());
+                    String toolOutput = request.toolExecutor().apply(tc.functionName(), argsMap);
+                    tcPayload.add(Map.of(
+                        "id", tc.id(),
+                        "type", "function",
+                        "function", Map.of("name", tc.functionName(), "arguments", tc.argumentsJson())
+                    ));
+                    toolResponses.add(Map.of("id", tc.id(), "output", toolOutput));
+                }
+
+                Map<String, Object> assistantMsg = new LinkedHashMap<>();
+                assistantMsg.put("role", "assistant");
+                assistantMsg.put("content", null);
+                assistantMsg.put("tool_calls", tcPayload);
+                messages.add(assistantMsg);
+
+                for (var tr : toolResponses) {
+                    Map<String, Object> toolMsg = new LinkedHashMap<>();
+                    toolMsg.put("role", "tool");
+                    toolMsg.put("tool_call_id", tr.get("id"));
+                    toolMsg.put("content", tr.get("output"));
+                    messages.add(toolMsg);
+                }
+
+                body.put("messages", messages);
+                body.remove("tools");
+                body.remove("tool_choice");
+                String followUpJson = objectMapper.writeValueAsString(body);
+                HttpRequest followUpReq = reqBuilder.POST(HttpRequest.BodyPublishers.ofString(followUpJson)).build();
+                HttpResponse<String> followUpResp = httpClient.send(followUpReq, HttpResponse.BodyHandlers.ofString());
+                if (followUpResp.statusCode() >= 200 && followUpResp.statusCode() < 300) {
+                    JsonNode fuRoot = objectMapper.readTree(followUpResp.body());
+                    text = fuRoot.path("choices").path(0).path("message").path("content").asText(text);
+                }
+            }
+
             int pTokens = root.path("usage").path("prompt_tokens").asInt(estimateTokens(request.prompt()));
             int cTokens = root.path("usage").path("completion_tokens").asInt(estimateTokens(text));
             int cachedTokens = root.path("usage").path("prompt_tokens_details").path("cached_tokens")
@@ -288,28 +328,141 @@ public class DefaultLLMProviderService implements LLMProviderService {
         String targetModel
     ) {
         try {
-            Map<String, Object> body = new HashMap<>();
-            body.put("model", targetModel);
-            body.put("stream", true);
-
-            List<Map<String, String>> messages = new ArrayList<>();
+            List<Map<String, Object>> messages = new ArrayList<>();
+            if (request.systemPrompt() != null && !request.systemPrompt().isBlank()) {
+                boolean isAnthropicOrLiteLLM = "anthropic".equalsIgnoreCase(request.modelClass().provider())
+                    || targetModel.contains("claude")
+                    || baseUrl.contains("litellm");
+                if (isAnthropicOrLiteLLM) {
+                    Map<String, Object> cachedSystem = new LinkedHashMap<>();
+                    cachedSystem.put("role", "system");
+                    cachedSystem.put("content", List.of(
+                        Map.of(
+                            "type", "text",
+                            "text", request.systemPrompt(),
+                            "cache_control", Map.of("type", "ephemeral")
+                        )
+                    ));
+                    messages.add(cachedSystem);
+                } else {
+                    messages.add(Map.of("role", "system", "content", request.systemPrompt()));
+                }
+            }
             if (request.messages().isEmpty()) {
                 messages.add(Map.of("role", "user", "content", request.prompt()));
             } else {
-                messages.addAll(request.messages());
+                for (Map<String, String> m : request.messages()) {
+                    if (!"system".equalsIgnoreCase(m.get("role"))) {
+                        messages.add(new HashMap<>(m));
+                    }
+                }
             }
-            body.put("messages", messages);
 
-            String jsonPayload = objectMapper.writeValueAsString(body);
-            HttpRequest httpRequest = HttpRequest.newBuilder()
+            boolean hasTools = request.tools() != null && !request.tools().isEmpty() && request.toolExecutor() != null;
+
+            // Step 1: If tools are active, check if model invokes any tool
+            if (hasTools) {
+                Map<String, Object> checkBody = new HashMap<>();
+                checkBody.put("model", targetModel);
+                checkBody.put("messages", messages);
+                checkBody.put("stream", false);
+                checkBody.put("tools", request.tools());
+                checkBody.put("tool_choice", "auto");
+                if (request.temperature() >= 0) {
+                    checkBody.put("temperature", request.temperature());
+                }
+
+                String jsonPayload = objectMapper.writeValueAsString(checkBody);
+                HttpRequest httpRequest = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/chat/completions"))
+                    .timeout(Duration.ofSeconds(60))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + apiKey)
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
+                    .build();
+
+                HttpResponse<String> resp = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                    JsonNode root = objectMapper.readTree(resp.body());
+                    JsonNode choice = root.path("choices").path(0);
+                    JsonNode messageNode = choice.path("message");
+                    JsonNode toolCallsNode = messageNode.path("tool_calls");
+
+                    if (toolCallsNode.isArray() && !toolCallsNode.isEmpty()) {
+                        List<Map<String, Object>> tcPayload = new ArrayList<>();
+                        List<Map<String, String>> toolResponses = new ArrayList<>();
+
+                        for (JsonNode tc : toolCallsNode) {
+                            String callId = tc.path("id").asText("call_" + UUID.randomUUID().toString().substring(0, 8));
+                            String fnName = tc.path("function").path("name").asText("");
+                            String rawArgs = tc.path("function").path("arguments").asText("{}");
+
+                            Map<String, Object> argsMap = parseToolArguments(rawArgs);
+                            log.info("Executing tool call: {} with args: {}", fnName, argsMap);
+                            String toolOutput = request.toolExecutor().apply(fnName, argsMap);
+
+                            tcPayload.add(Map.of(
+                                "id", callId,
+                                "type", "function",
+                                "function", Map.of("name", fnName, "arguments", rawArgs)
+                            ));
+
+                            // Output tool card to SSE stream
+                            onToken.accept("\n\n⚡ *Executing tool: " + fnName + "*\n```json\n" + toolOutput + "\n```\n\n");
+
+                            toolResponses.add(Map.of(
+                                "callId", callId,
+                                "output", toolOutput
+                            ));
+                        }
+
+                        // Append assistant message with tool calls
+                        Map<String, Object> assistantMsg = new LinkedHashMap<>();
+                        assistantMsg.put("role", "assistant");
+                        assistantMsg.put("content", null);
+                        assistantMsg.put("tool_calls", tcPayload);
+                        messages.add(assistantMsg);
+
+                        // Append tool output messages
+                        for (var tr : toolResponses) {
+                            Map<String, Object> toolMsg = new LinkedHashMap<>();
+                            toolMsg.put("role", "tool");
+                            toolMsg.put("tool_call_id", tr.get("callId"));
+                            toolMsg.put("content", tr.get("output"));
+                            messages.add(toolMsg);
+                        }
+
+                        // Now stream the final response from model with the tool outputs in context!
+                    } else {
+                        // The model did not invoke any tool, it replied with direct text
+                        String directContent = messageNode.path("content").asText("");
+                        if (!directContent.isEmpty()) {
+                            onToken.accept(directContent);
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            // Stream response tokens
+            Map<String, Object> streamBody = new HashMap<>();
+            streamBody.put("model", targetModel);
+            streamBody.put("stream", true);
+            streamBody.put("messages", messages);
+            if (request.temperature() >= 0) {
+                streamBody.put("temperature", request.temperature());
+            }
+
+            String streamPayload = objectMapper.writeValueAsString(streamBody);
+            HttpRequest streamHttpRequest = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + "/chat/completions"))
                 .timeout(Duration.ofSeconds(60))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + apiKey)
-                .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
+                .POST(HttpRequest.BodyPublishers.ofString(streamPayload))
                 .build();
 
-            HttpResponse<java.io.InputStream> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
+            HttpResponse<java.io.InputStream> response = httpClient.send(streamHttpRequest, HttpResponse.BodyHandlers.ofInputStream());
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
                     String line;
@@ -328,9 +481,27 @@ public class DefaultLLMProviderService implements LLMProviderService {
                 return true;
             }
         } catch (Exception e) {
-            log.debug("Live streaming failed, fallback to local: {}", e.getMessage());
+            log.warn("Live streaming failed: {}", e.getMessage(), e);
         }
         return false;
+    }
+
+    private Map<String, Object> parseToolArguments(String rawArgs) {
+        if (rawArgs == null || rawArgs.isBlank()) return new LinkedHashMap<>();
+        try {
+            JsonNode parsed = objectMapper.readTree(rawArgs);
+            if (parsed.has("parameters") && parsed.path("parameters").isObject()) {
+                parsed = parsed.path("parameters");
+            } else if (parsed.has("properties") && parsed.path("properties").isObject()) {
+                parsed = parsed.path("properties");
+            }
+            if (parsed.isObject()) {
+                return objectMapper.convertValue(parsed, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            }
+        } catch (Exception e) {
+            log.warn("Failed to parse tool call JSON arguments: '{}'", rawArgs, e);
+        }
+        return new LinkedHashMap<>();
     }
 
     private LLMResponse synthesizeLocalResponse(LLMRequest request, long durationMs) {
