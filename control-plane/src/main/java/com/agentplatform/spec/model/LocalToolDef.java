@@ -2,6 +2,7 @@ package com.agentplatform.spec.model;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
+import org.jspecify.annotations.Nullable;
 import java.util.Map;
 
 /**
@@ -11,9 +12,11 @@ public record LocalToolDef(
     @NotBlank
     String name,
     
+    @Nullable
     String entrypoint,
     
     @JsonProperty("inlineCode")
+    @Nullable
     String inlineCode,
     
     @NotBlank
@@ -29,22 +32,22 @@ public record LocalToolDef(
     int timeoutSeconds,
 
     @JsonProperty("healthCheckEntrypoint")
-    @org.jspecify.annotations.Nullable
+    @Nullable
     String healthCheckEntrypoint,
 
     @JsonProperty("approvalSchema")
-    @org.jspecify.annotations.Nullable
+    @Nullable
     Map<String, Object> approvalSchema
 ) {
     public LocalToolDef(
         String name,
-        String entrypoint,
-        String inlineCode,
+        @Nullable String entrypoint,
+        @Nullable String inlineCode,
         String description,
         Map<String, Object> parametersSchema,
         boolean requireApproval,
         int timeoutSeconds,
-        @org.jspecify.annotations.Nullable String healthCheckEntrypoint
+        @Nullable String healthCheckEntrypoint
     ) {
         this(name, entrypoint, inlineCode, description, parametersSchema, requireApproval, timeoutSeconds, healthCheckEntrypoint, null);
     }

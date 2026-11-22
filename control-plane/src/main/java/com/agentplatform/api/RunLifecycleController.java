@@ -59,7 +59,6 @@ public class RunLifecycleController {
             HookExecutionEngine hookEngine,
             RunResultPublisher eventPublisher,
             TemporalClientProvider temporalProvider,
-            @org.springframework.beans.factory.annotation.Autowired(required = false)
             @Nullable PythonWorkerActivity workerActivity) {
         this.agentRepo = agentRepo;
         this.runRepo = runRepo;
@@ -510,9 +509,9 @@ public class RunLifecycleController {
 
     /**
      * Server-Sent Events stream for an asynchronous run with Load Balancer
-     * Heartbeat keepalive.
+     * Heartbeat keepalive. Supports both /events and /stream aliases.
      */
-    @GetMapping(value = "/runs/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @GetMapping(value = {"/runs/{id}/events", "/runs/{id}/stream"}, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamRunEvents(@PathVariable("id") String runId) {
         SseEmitter emitter = new SseEmitter(180_000L);
         CompletableFuture.runAsync(() -> {

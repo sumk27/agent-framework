@@ -49,7 +49,7 @@ public class GovernanceController {
             HierarchicalRbacEvaluator rbacEvaluator,
             MCPRegistryService mcpRegistryService,
             VectorDBRegistryService vectorDBRegistryService,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) @Nullable TokenBroker tokenBroker) {
+            @Nullable TokenBroker tokenBroker) {
         this.resourceRegistry = resourceRegistry;
         this.rbacEvaluator = rbacEvaluator;
         this.mcpRegistryService = mcpRegistryService;

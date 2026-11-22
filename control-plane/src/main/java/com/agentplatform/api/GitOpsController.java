@@ -32,7 +32,8 @@ import java.util.*;
 
 /**
  * Universal GitOps & Declarative Agent Lifecycle Controller.
- * Connects Git repositories directly to in-memory & Redis cache with First-to-Prod concurrency.
+ * Connects Git repositories directly to in-memory & Redis cache with
+ * First-to-Prod concurrency.
  */
 @RestController
 @RequestMapping("/v1")
@@ -51,17 +52,16 @@ public class GitOpsController {
 
     @org.springframework.beans.factory.annotation.Autowired
     public GitOpsController(
-        AgentRepository agentRepo,
-        GitOpsSyncService gitopsService,
-        GitAgentSyncService gitAgentSyncService,
-        TenantGitRepoRegistry gitRepoRegistry,
-        MultiTenantGitOpsService multiTenantGitOpsService,
-        GitPromotionAuditService gitPromotionAuditService,
-        @org.springframework.beans.factory.annotation.Autowired(required = false) @Nullable ClickHouseRunResultConsumer clickHouseConsumer,
-        @org.springframework.beans.factory.annotation.Autowired(required = false) @Nullable SessionRouter sessionRouter,
-        @org.springframework.beans.factory.annotation.Autowired(required = false) @Nullable RunResultPublisher runResultPublisher,
-        @org.springframework.beans.factory.annotation.Autowired(required = false) @Nullable S3ClaimCheckStore s3ClaimCheckStore
-    ) {
+            AgentRepository agentRepo,
+            GitOpsSyncService gitopsService,
+            GitAgentSyncService gitAgentSyncService,
+            TenantGitRepoRegistry gitRepoRegistry,
+            MultiTenantGitOpsService multiTenantGitOpsService,
+            GitPromotionAuditService gitPromotionAuditService,
+            @Nullable ClickHouseRunResultConsumer clickHouseConsumer,
+            @Nullable SessionRouter sessionRouter,
+            @Nullable RunResultPublisher runResultPublisher,
+            @Nullable S3ClaimCheckStore s3ClaimCheckStore) {
         this.agentRepo = agentRepo;
         this.gitopsService = gitopsService;
         this.gitAgentSyncService = gitAgentSyncService;
@@ -75,60 +75,59 @@ public class GitOpsController {
     }
 
     public GitOpsController(
-        AgentRepository agentRepo,
-        GitOpsSyncService gitopsService,
-        GitAgentSyncService gitAgentSyncService,
-        TenantGitRepoRegistry gitRepoRegistry,
-        MultiTenantGitOpsService multiTenantGitOpsService,
-        GitPromotionAuditService gitPromotionAuditService,
-        @Nullable ClickHouseRunResultConsumer clickHouseConsumer
-    ) {
-        this(agentRepo, gitopsService, gitAgentSyncService, gitRepoRegistry, multiTenantGitOpsService, gitPromotionAuditService, clickHouseConsumer, null, null, null);
+            AgentRepository agentRepo,
+            GitOpsSyncService gitopsService,
+            GitAgentSyncService gitAgentSyncService,
+            TenantGitRepoRegistry gitRepoRegistry,
+            MultiTenantGitOpsService multiTenantGitOpsService,
+            GitPromotionAuditService gitPromotionAuditService,
+            @Nullable ClickHouseRunResultConsumer clickHouseConsumer) {
+        this(agentRepo, gitopsService, gitAgentSyncService, gitRepoRegistry, multiTenantGitOpsService,
+                gitPromotionAuditService, clickHouseConsumer, null, null, null);
     }
 
     public GitOpsController(
-        AgentRepository agentRepo,
-        GitOpsSyncService gitopsService,
-        GitAgentSyncService gitAgentSyncService,
-        TenantGitRepoRegistry gitRepoRegistry,
-        MultiTenantGitOpsService multiTenantGitOpsService,
-        GitPromotionAuditService gitPromotionAuditService
-    ) {
-        this(agentRepo, gitopsService, gitAgentSyncService, gitRepoRegistry, multiTenantGitOpsService, gitPromotionAuditService, null, null, null, null);
+            AgentRepository agentRepo,
+            GitOpsSyncService gitopsService,
+            GitAgentSyncService gitAgentSyncService,
+            TenantGitRepoRegistry gitRepoRegistry,
+            MultiTenantGitOpsService multiTenantGitOpsService,
+            GitPromotionAuditService gitPromotionAuditService) {
+        this(agentRepo, gitopsService, gitAgentSyncService, gitRepoRegistry, multiTenantGitOpsService,
+                gitPromotionAuditService, null, null, null, null);
     }
 
     public record AgentDto(
-        String id,
-        String name,
-        String version,
-        String environment,
-        String description,
-        @Nullable String instructions,
-        @Nullable Map<String, Object> inputSchema,
-        String ownerGroup,
-        List<String> allowedGroups,
-        List<String> allowedUsers,
-        boolean requireApprovalToDeploy,
-        List<String> tags,
-        Map<String, String> modelClasses,
-        Map<String, ModelClassDef> modelConfigs,
-        List<String> tools,
-        List<Map<String, Object>> mcpServers,
-        List<Map<String, Object>> customTools,
-        List<Map<String, Object>> steps,
-        String yamlContent,
-        @Nullable String gitCommitSha,
-        @Nullable String gitBranch,
-        @Nullable String deployedAt
-    ) {}
+            String id,
+            String name,
+            String version,
+            String environment,
+            String description,
+            @Nullable String instructions,
+            @Nullable Map<String, Object> inputSchema,
+            String ownerGroup,
+            List<String> allowedGroups,
+            List<String> allowedUsers,
+            boolean requireApprovalToDeploy,
+            List<String> tags,
+            Map<String, String> modelClasses,
+            Map<String, ModelClassDef> modelConfigs,
+            List<String> tools,
+            List<Map<String, Object>> mcpServers,
+            List<Map<String, Object>> customTools,
+            List<Map<String, Object>> steps,
+            String yamlContent,
+            @Nullable String gitCommitSha,
+            @Nullable String gitBranch,
+            @Nullable String deployedAt) {
+    }
 
     /**
      * Lists all loaded declarative agents from in-memory / Redis cache.
      */
     @GetMapping("/agents")
     public ResponseEntity<List<AgentDto>> listAgents(
-        @RequestParam(value = "tenantId", required = false) @Nullable String tenantId
-    ) {
+            @RequestParam(value = "tenantId", required = false) @Nullable String tenantId) {
         String resolvedTenant = (tenantId != null && !tenantId.isBlank()) ? tenantId : "default-tenant";
         List<AgentSpec> specs = agentRepo.listAllSpecs(resolvedTenant);
 
@@ -153,14 +152,13 @@ public class GitOpsController {
      */
     @GetMapping("/agents/{name}")
     public ResponseEntity<AgentDto> getAgent(
-        @PathVariable("name") String agentName,
-        @RequestParam(value = "tenantId", required = false) @Nullable String tenantId
-    ) {
+            @PathVariable("name") String agentName,
+            @RequestParam(value = "tenantId", required = false) @Nullable String tenantId) {
         String resolvedTenant = (tenantId != null && !tenantId.isBlank()) ? tenantId : "default-tenant";
 
         String activeProdVersion = gitopsService.getProdHead(agentName)
-            .map(GitOpsSyncService.ProdHead::currentVersion)
-            .orElse("1.0.0");
+                .map(GitOpsSyncService.ProdHead::currentVersion)
+                .orElse("1.0.0");
 
         Optional<AgentSpec> specOpt = agentRepo.getSpec(resolvedTenant, agentName, activeProdVersion);
         if (specOpt.isEmpty()) {
@@ -172,17 +170,17 @@ public class GitOpsController {
         }
 
         return specOpt.map(spec -> ResponseEntity.ok(toAgentDto(spec)))
-            .orElseGet(() -> ResponseEntity.notFound().build());
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     /**
-     * Triggers an on-demand sync from Git repository definitions directly into in-memory & Redis cache.
+     * Triggers an on-demand sync from Git repository definitions directly into
+     * in-memory & Redis cache.
      */
     @PostMapping("/git/sync")
     public ResponseEntity<GitSyncReport> syncFromGit(
-        @RequestParam(value = "branch", required = false) @Nullable String branch,
-        @RequestParam(value = "environment", required = false) @Nullable String environment
-    ) {
+            @RequestParam(value = "branch", required = false) @Nullable String branch,
+            @RequestParam(value = "environment", required = false) @Nullable String environment) {
         GitSyncReport report = gitAgentSyncService.syncFromGit(branch, environment);
         return ResponseEntity.ok(report);
     }
@@ -192,14 +190,12 @@ public class GitOpsController {
      */
     @PostMapping("/agents/{name}/promote")
     public ResponseEntity<?> promoteAgent(
-        @PathVariable("name") String agentName,
-        @RequestParam("branch") String branchName
-    ) {
+            @PathVariable("name") String agentName,
+            @RequestParam("branch") String branchName) {
         try {
             GitOpsSyncService.ProdHead newHead = gitopsService.promoteToProd(agentName, branchName);
             var release = gitPromotionAuditService.recordPromotion(
-                agentName, newHead.currentVersion(), branchName, "main", newHead.commitSha()
-            );
+                    agentName, newHead.currentVersion(), branchName, "main", newHead.commitSha());
 
             Optional<AgentSpec> devSpec = gitopsService.getDevBranch(agentName, branchName);
             String yaml = "";
@@ -227,19 +223,18 @@ public class GitOpsController {
             });
 
             AgentSnapshotRecord snapshot = new AgentSnapshotRecord(
-                UUID.randomUUID().toString(),
-                "default-tenant",
-                agentName,
-                newHead.currentVersion(),
-                devSpec.map(s -> s.metadata().baseVersion()).orElse(null),
-                newHead.commitSha(),
-                "operator",
-                Instant.now(),
-                yaml,
-                ownerGroup,
-                allowedGroups,
-                classification
-            );
+                    UUID.randomUUID().toString(),
+                    "default-tenant",
+                    agentName,
+                    newHead.currentVersion(),
+                    devSpec.map(s -> s.metadata().baseVersion()).orElse(null),
+                    newHead.commitSha(),
+                    "operator",
+                    Instant.now(),
+                    yaml,
+                    ownerGroup,
+                    allowedGroups,
+                    classification);
 
             // 1. Offload snapshot YAML to Amazon S3 / Claim Check Store
             if (s3ClaimCheckStore != null && !yaml.isBlank()) {
@@ -263,13 +258,12 @@ public class GitOpsController {
             }
 
             return ResponseEntity.ok(Map.of(
-                "status", "PROMOTED",
-                "agentName", newHead.agentName(),
-                "version", newHead.currentVersion(),
-                "commitSha", newHead.commitSha(),
-                "releaseTag", release.releaseTag(),
-                "deployedAt", newHead.deployedAt().toString()
-            ));
+                    "status", "PROMOTED",
+                    "agentName", newHead.agentName(),
+                    "version", newHead.currentVersion(),
+                    "commitSha", newHead.commitSha(),
+                    "releaseTag", release.releaseTag(),
+                    "deployedAt", newHead.deployedAt().toString()));
         } catch (PreDeploymentHealthValidationException e) {
             Map<String, Object> errBody = new LinkedHashMap<>();
             errBody.put("error", "PRE_DEPLOYMENT_HEALTH_CHECK_FAILED");
@@ -280,9 +274,8 @@ public class GitOpsController {
             return ResponseEntity.status(HttpStatus.FAILED_DEPENDENCY).body(errBody);
         } catch (PromotionConflictException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
-                "error", "PROMOTION_CONFLICT",
-                "message", e.getMessage()
-            ));
+                    "error", "PROMOTION_CONFLICT",
+                    "message", e.getMessage()));
         }
     }
 
@@ -291,25 +284,22 @@ public class GitOpsController {
      */
     @PostMapping("/agents/{name}/dev")
     public ResponseEntity<?> deployToDev(
-        @PathVariable("name") String agentName,
-        @RequestParam("branch") String branchName,
-        @RequestBody String yamlContent
-    ) {
+            @PathVariable("name") String agentName,
+            @RequestParam("branch") String branchName,
+            @RequestBody String yamlContent) {
         try {
             AgentSpec spec = SpecParser.parseYaml(yamlContent);
             gitopsService.deployToDev(branchName, spec);
             return ResponseEntity.ok(Map.of(
-                "status", "DEPLOYED_TO_DEV",
-                "agentName", agentName,
-                "branch", branchName,
-                "version", spec.metadata().version(),
-                "baseVersion", spec.metadata().baseVersion() != null ? spec.metadata().baseVersion() : "none"
-            ));
+                    "status", "DEPLOYED_TO_DEV",
+                    "agentName", agentName,
+                    "branch", branchName,
+                    "version", spec.metadata().version(),
+                    "baseVersion", spec.metadata().baseVersion() != null ? spec.metadata().baseVersion() : "none"));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of(
-                "error", "SPEC_PARSING_FAILED",
-                "message", e.getMessage() != null ? e.getMessage() : "Invalid YAML"
-            ));
+                    "error", "SPEC_PARSING_FAILED",
+                    "message", e.getMessage() != null ? e.getMessage() : "Invalid YAML"));
         }
     }
 
@@ -318,58 +308,56 @@ public class GitOpsController {
      */
     @PostMapping("/agents/{name}/rebase")
     public ResponseEntity<?> rebaseDevBranch(
-        @PathVariable("name") String agentName,
-        @RequestParam("branch") String branchName
-    ) {
+            @PathVariable("name") String agentName,
+            @RequestParam("branch") String branchName) {
         try {
             AgentSpec rebased = gitopsService.rebaseDevBranch(agentName, branchName);
             return ResponseEntity.ok(Map.of(
-                "status", "REBASED",
-                "agentName", agentName,
-                "branch", branchName,
-                "version", rebased.metadata().version(),
-                "newBaseVersion", rebased.metadata().baseVersion() != null ? rebased.metadata().baseVersion() : ""
-            ));
+                    "status", "REBASED",
+                    "agentName", agentName,
+                    "branch", branchName,
+                    "version", rebased.metadata().version(),
+                    "newBaseVersion",
+                    rebased.metadata().baseVersion() != null ? rebased.metadata().baseVersion() : ""));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of(
-                "error", "REBASE_FAILED",
-                "message", e.getMessage() != null ? e.getMessage() : "Rebase failed"
-            ));
+                    "error", "REBASE_FAILED",
+                    "message", e.getMessage() != null ? e.getMessage() : "Rebase failed"));
         }
     }
 
     public record AgentSpecDiff(
-        String agentName,
-        String sourceBranch,
-        String targetBranch,
-        String sourceVersion,
-        String targetVersion,
-        boolean hasChanges,
-        List<String> diffLines,
-        DiffSummary summary
-    ) {}
+            String agentName,
+            String sourceBranch,
+            String targetBranch,
+            String sourceVersion,
+            String targetVersion,
+            boolean hasChanges,
+            List<String> diffLines,
+            DiffSummary summary) {
+    }
 
     public record DiffSummary(
-        int stepsAdded,
-        int stepsRemoved,
-        int stepsModified,
-        boolean modelChanged,
-        boolean instructionsChanged,
-        boolean toolsChanged,
-        boolean hooksChanged
-    ) {}
+            int stepsAdded,
+            int stepsRemoved,
+            int stepsModified,
+            boolean modelChanged,
+            boolean instructionsChanged,
+            boolean toolsChanged,
+            boolean hooksChanged) {
+    }
 
     /**
      * Pre-Promotion Visual Git Diff API (Retool-inspired).
-     * Compares an agent specification on a feature/dev branch against the active production baseline.
+     * Compares an agent specification on a feature/dev branch against the active
+     * production baseline.
      */
     @GetMapping("/agents/{name}/diff")
     public ResponseEntity<?> getAgentDiff(
-        @PathVariable("name") String agentName,
-        @RequestParam(value = "sourceBranch", required = false) @Nullable String sourceBranch,
-        @RequestParam(value = "targetBranch", required = false) @Nullable String targetBranch,
-        @RequestParam(value = "tenantId", required = false) @Nullable String tenantId
-    ) {
+            @PathVariable("name") String agentName,
+            @RequestParam(value = "sourceBranch", required = false) @Nullable String sourceBranch,
+            @RequestParam(value = "targetBranch", required = false) @Nullable String targetBranch,
+            @RequestParam(value = "tenantId", required = false) @Nullable String tenantId) {
         String resolvedTenant = (tenantId != null && !tenantId.isBlank()) ? tenantId : "default-tenant";
         String resolvedSourceBranch = (sourceBranch != null && !sourceBranch.isBlank()) ? sourceBranch : "dev";
         String resolvedTargetBranch = (targetBranch != null && !targetBranch.isBlank()) ? targetBranch : "main";
@@ -386,9 +374,9 @@ public class GitOpsController {
 
         if (sourceOpt.isEmpty()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
-                "error", "SOURCE_SPEC_NOT_FOUND",
-                "message", "Source specification for agent '" + agentName + "' on branch '" + resolvedSourceBranch + "' was not found."
-            ));
+                    "error", "SOURCE_SPEC_NOT_FOUND",
+                    "message", "Source specification for agent '" + agentName + "' on branch '" + resolvedSourceBranch
+                            + "' was not found."));
         }
 
         AgentSpec sourceSpec = sourceOpt.get();
@@ -396,8 +384,8 @@ public class GitOpsController {
         // 2. Resolve target production baseline spec
         Optional<AgentSpec> targetOpt = Optional.empty();
         String activeProdVersion = gitopsService.getProdHead(agentName)
-            .map(GitOpsSyncService.ProdHead::currentVersion)
-            .orElse(null);
+                .map(GitOpsSyncService.ProdHead::currentVersion)
+                .orElse(null);
 
         if (activeProdVersion != null) {
             targetOpt = agentRepo.getSpec(resolvedTenant, agentName, activeProdVersion);
@@ -413,30 +401,25 @@ public class GitOpsController {
             try {
                 String sourceYaml = SpecParser.toYaml(sourceSpec);
                 List<String> lines = Arrays.stream(sourceYaml.split("\\R"))
-                    .map(l -> "+ " + l)
-                    .toList();
-                boolean hasTools = sourceSpec.tools() != null && (
-                    !sourceSpec.tools().local().isEmpty() ||
-                    !sourceSpec.tools().mcp().isEmpty() ||
-                    !sourceSpec.tools().http().isEmpty() ||
-                    !sourceSpec.tools().catalog().isEmpty()
-                );
+                        .map(l -> "+ " + l)
+                        .toList();
+                boolean hasTools = sourceSpec.tools() != null && (!sourceSpec.tools().local().isEmpty() ||
+                        !sourceSpec.tools().mcp().isEmpty() ||
+                        !sourceSpec.tools().http().isEmpty() ||
+                        !sourceSpec.tools().catalog().isEmpty());
                 DiffSummary summary = new DiffSummary(
-                    sourceSpec.steps().size(), 0, 0,
-                    !sourceSpec.modelClasses().isEmpty(),
-                    sourceSpec.instructions() != null,
-                    hasTools,
-                    sourceSpec.hooks() != null
-                );
+                        sourceSpec.steps().size(), 0, 0,
+                        !sourceSpec.modelClasses().isEmpty(),
+                        sourceSpec.instructions() != null,
+                        hasTools,
+                        sourceSpec.hooks() != null);
                 return ResponseEntity.ok(new AgentSpecDiff(
-                    agentName, resolvedSourceBranch, resolvedTargetBranch,
-                    sourceSpec.metadata().version(), "NONE", true, lines, summary
-                ));
+                        agentName, resolvedSourceBranch, resolvedTargetBranch,
+                        sourceSpec.metadata().version(), "NONE", true, lines, summary));
             } catch (Exception e) {
                 return ResponseEntity.internalServerError().body(Map.of(
-                    "error", "DIFF_GENERATION_FAILED",
-                    "message", e.getMessage() != null ? e.getMessage() : "Unknown error"
-                ));
+                        "error", "DIFF_GENERATION_FAILED",
+                        "message", e.getMessage() != null ? e.getMessage() : "Unknown error"));
             }
         }
 
@@ -484,22 +467,19 @@ public class GitOpsController {
             boolean hooksChanged = !Objects.equals(sourceSpec.hooks(), targetSpec.hooks());
 
             DiffSummary summary = new DiffSummary(
-                stepsAdded, stepsRemoved, stepsModified,
-                modelChanged, instructionsChanged, toolsChanged, hooksChanged
-            );
+                    stepsAdded, stepsRemoved, stepsModified,
+                    modelChanged, instructionsChanged, toolsChanged, hooksChanged);
 
             AgentSpecDiff diff = new AgentSpecDiff(
-                agentName, resolvedSourceBranch, resolvedTargetBranch,
-                sourceSpec.metadata().version(), targetSpec.metadata().version(),
-                hasChanges, diffLines, summary
-            );
+                    agentName, resolvedSourceBranch, resolvedTargetBranch,
+                    sourceSpec.metadata().version(), targetSpec.metadata().version(),
+                    hasChanges, diffLines, summary);
 
             return ResponseEntity.ok(diff);
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of(
-                "error", "DIFF_GENERATION_FAILED",
-                "message", e.getMessage() != null ? e.getMessage() : "Failed to compute spec diff"
-            ));
+                    "error", "DIFF_GENERATION_FAILED",
+                    "message", e.getMessage() != null ? e.getMessage() : "Failed to compute spec diff"));
         }
     }
 
@@ -548,10 +528,9 @@ public class GitOpsController {
         response.put("agentName", agentName);
         if (prod.isPresent()) {
             response.put("prodHead", Map.of(
-                "version", prod.get().currentVersion(),
-                "commitSha", prod.get().commitSha(),
-                "deployedAt", prod.get().deployedAt().toString()
-            ));
+                    "version", prod.get().currentVersion(),
+                    "commitSha", prod.get().commitSha(),
+                    "deployedAt", prod.get().deployedAt().toString()));
         } else {
             response.put("prodHead", null);
         }
@@ -563,25 +542,25 @@ public class GitOpsController {
      */
     @PostMapping("/agents/{name}/canary")
     public ResponseEntity<?> setCanaryTraffic(
-        @PathVariable("name") String agentName,
-        @RequestParam("weight") double weight,
-        @RequestParam(value = "candidate", required = false) @Nullable String candidateVersion
-    ) {
+            @PathVariable("name") String agentName,
+            @RequestParam("weight") double weight,
+            @RequestParam(value = "candidate", required = false) @Nullable String candidateVersion) {
         if (sessionRouter == null) {
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error", "SessionRouter unavailable"));
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "SessionRouter unavailable"));
         }
-        String prodVersion = gitopsService.getProdHead(agentName).map(GitOpsSyncService.ProdHead::currentVersion).orElse("1.0.0");
+        String prodVersion = gitopsService.getProdHead(agentName).map(GitOpsSyncService.ProdHead::currentVersion)
+                .orElse("1.0.0");
         String candidate = (candidateVersion != null && !candidateVersion.isBlank()) ? candidateVersion : prodVersion;
 
         CanaryTrafficManager canary = new CanaryTrafficManager(prodVersion, candidate, weight);
         sessionRouter.setCanary(agentName, canary);
         return ResponseEntity.ok(Map.of(
-            "status", "CANARY_CONFIGURED",
-            "agentName", agentName,
-            "stableVersion", prodVersion,
-            "candidateVersion", candidate,
-            "canaryWeightPercentage", weight
-        ));
+                "status", "CANARY_CONFIGURED",
+                "agentName", agentName,
+                "stableVersion", prodVersion,
+                "candidateVersion", candidate,
+                "canaryWeightPercentage", weight));
     }
 
     /**
@@ -595,20 +574,18 @@ public class GitOpsController {
         Optional<CanaryTrafficManager> canaryOpt = sessionRouter.getCanary(agentName);
         if (canaryOpt.isEmpty()) {
             return ResponseEntity.ok(Map.of(
-                "agentName", agentName,
-                "active", false,
-                "canaryWeightPercentage", 0.0
-            ));
+                    "agentName", agentName,
+                    "active", false,
+                    "canaryWeightPercentage", 0.0));
         }
         CanaryTrafficManager canary = canaryOpt.get();
         return ResponseEntity.ok(Map.of(
-            "agentName", agentName,
-            "active", true,
-            "stableVersion", canary.getStableVersion(),
-            "candidateVersion", canary.getCandidateVersion(),
-            "canaryWeightPercentage", canary.getCanaryWeightPercentage(),
-            "circuitTripped", canary.isCircuitTripped()
-        ));
+                "agentName", agentName,
+                "active", true,
+                "stableVersion", canary.getStableVersion(),
+                "candidateVersion", canary.getCandidateVersion(),
+                "canaryWeightPercentage", canary.getCanaryWeightPercentage(),
+                "circuitTripped", canary.isCircuitTripped()));
     }
 
     /**
@@ -627,72 +604,67 @@ public class GitOpsController {
      */
     @PostMapping("/agents/{name}/rollback")
     public ResponseEntity<?> rollbackAgent(
-        @PathVariable("name") String agentName,
-        @RequestParam("targetVersion") String targetVersion
-    ) {
+            @PathVariable("name") String agentName,
+            @RequestParam("targetVersion") String targetVersion) {
         try {
             GitOpsSyncService.ProdHead rolledBackHead = gitopsService.rollbackProd(agentName, targetVersion);
             if (sessionRouter != null) {
                 sessionRouter.removeCanary(agentName);
             }
             var release = gitPromotionAuditService.recordPromotion(
-                agentName, targetVersion, "rollback", "main", rolledBackHead.commitSha()
-            );
+                    agentName, targetVersion, "rollback", "main", rolledBackHead.commitSha());
 
             return ResponseEntity.ok(Map.of(
-                "status", "ROLLED_BACK",
-                "agentName", agentName,
-                "version", rolledBackHead.currentVersion(),
-                "commitSha", rolledBackHead.commitSha(),
-                "releaseTag", release.releaseTag(),
-                "deployedAt", rolledBackHead.deployedAt().toString()
-            ));
+                    "status", "ROLLED_BACK",
+                    "agentName", agentName,
+                    "version", rolledBackHead.currentVersion(),
+                    "commitSha", rolledBackHead.commitSha(),
+                    "releaseTag", release.releaseTag(),
+                    "deployedAt", rolledBackHead.deployedAt().toString()));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of(
-                "error", "ROLLBACK_FAILED",
-                "message", e.getMessage() != null ? e.getMessage() : "Rollback failed"
-            ));
+                    "error", "ROLLBACK_FAILED",
+                    "message", e.getMessage() != null ? e.getMessage() : "Rollback failed"));
         }
     }
 
     public record GitHubWebhookPayload(
-        String ref,
-        String after,
-        @Nullable String yamlContent
-    ) {}
+            String ref,
+            String after,
+            @Nullable String yamlContent) {
+    }
 
     /**
      * GitOps Webhook Endpoint: Ingests GitHub/Git push events.
      */
     @PostMapping("/git/webhook")
     public ResponseEntity<?> handleGitWebhook(
-        @RequestParam("agentName") String agentName,
-        @RequestBody GitHubWebhookPayload payload
-    ) {
+            @RequestParam("agentName") String agentName,
+            @RequestBody GitHubWebhookPayload payload) {
         String ref = payload.ref();
         String commitSha = payload.after();
         String branch = ref.startsWith("refs/heads/") ? ref.substring("refs/heads/".length()) : ref;
 
         if ("main".equalsIgnoreCase(branch) || "master".equalsIgnoreCase(branch)) {
-            gitopsService.setProdHead(agentName, "git-" + commitSha.substring(0, Math.min(7, commitSha.length())), commitSha);
+            gitopsService.setProdHead(agentName, "git-" + commitSha.substring(0, Math.min(7, commitSha.length())),
+                    commitSha);
             return ResponseEntity.ok(Map.of(
-                "status", "PROD_HEAD_SYNCED",
-                "branch", branch,
-                "commitSha", commitSha
-            ));
+                    "status", "PROD_HEAD_SYNCED",
+                    "branch", branch,
+                    "commitSha", commitSha));
         } else {
             if (payload.yamlContent() != null) {
                 try {
                     AgentSpec spec = SpecParser.parseYaml(payload.yamlContent());
                     gitopsService.deployToDev(branch, spec);
                     return ResponseEntity.ok(Map.of(
-                        "status", "DEV_BRANCH_SYNCED",
-                        "branch", branch,
-                        "commitSha", commitSha,
-                        "version", spec.metadata().version()
-                    ));
+                            "status", "DEV_BRANCH_SYNCED",
+                            "branch", branch,
+                            "commitSha", commitSha,
+                            "version", spec.metadata().version()));
                 } catch (Exception e) {
-                    return ResponseEntity.badRequest().body(Map.of("error", e.getMessage() != null ? e.getMessage() : "Invalid spec"));
+                    return ResponseEntity.badRequest()
+                            .body(Map.of("error", e.getMessage() != null ? e.getMessage() : "Invalid spec"));
                 }
             }
             return ResponseEntity.ok(Map.of("status", "BRANCH_UPDATED", "branch", branch, "commitSha", commitSha));
@@ -700,14 +672,14 @@ public class GitOpsController {
     }
 
     public record MultiTenantWebhookRequest(
-        @Nullable String ref,
-        @Nullable String branch,
-        @Nullable String commitSha,
-        @Nullable String after,
-        @Nullable Map<String, String> files,
-        @Nullable String yamlContent,
-        @Nullable String rawPayload
-    ) {}
+            @Nullable String ref,
+            @Nullable String branch,
+            @Nullable String commitSha,
+            @Nullable String after,
+            @Nullable Map<String, String> files,
+            @Nullable String yamlContent,
+            @Nullable String rawPayload) {
+    }
 
     /**
      * Registers a tenant Git repository configuration.
@@ -723,8 +695,7 @@ public class GitOpsController {
      */
     @GetMapping("/gitops/repos")
     public ResponseEntity<List<TenantGitRepoConfig>> listTenantRepos(
-        @RequestParam(value = "tenantId", required = false) @Nullable String tenantId
-    ) {
+            @RequestParam(value = "tenantId", required = false) @Nullable String tenantId) {
         if (tenantId != null && !tenantId.isBlank()) {
             return ResponseEntity.ok(gitRepoRegistry.listReposForTenant(tenantId));
         }
@@ -736,12 +707,11 @@ public class GitOpsController {
      */
     @GetMapping("/gitops/repos/{tenantId}/{repoId}")
     public ResponseEntity<TenantGitRepoConfig> getTenantRepo(
-        @PathVariable("tenantId") String tenantId,
-        @PathVariable("repoId") String repoId
-    ) {
+            @PathVariable("tenantId") String tenantId,
+            @PathVariable("repoId") String repoId) {
         return gitRepoRegistry.getRepo(tenantId, repoId)
-            .map(ResponseEntity::ok)
-            .orElseGet(() -> ResponseEntity.notFound().build());
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     /**
@@ -749,9 +719,8 @@ public class GitOpsController {
      */
     @DeleteMapping("/gitops/repos/{tenantId}/{repoId}")
     public ResponseEntity<Void> deleteTenantRepo(
-        @PathVariable("tenantId") String tenantId,
-        @PathVariable("repoId") String repoId
-    ) {
+            @PathVariable("tenantId") String tenantId,
+            @PathVariable("repoId") String repoId) {
         gitRepoRegistry.deleteRepo(tenantId, repoId);
         return ResponseEntity.noContent().build();
     }
@@ -761,24 +730,24 @@ public class GitOpsController {
      */
     @PostMapping("/gitops/webhooks/{tenantId}/{repoId}")
     public ResponseEntity<?> handleMultiTenantWebhook(
-        @PathVariable("tenantId") String tenantId,
-        @PathVariable("repoId") String repoId,
-        @RequestHeader(value = "X-Hub-Signature-256", required = false) @Nullable String githubSig,
-        @RequestHeader(value = "X-Gitlab-Token", required = false) @Nullable String gitlabSig,
-        @RequestParam(value = "secret", required = false) @Nullable String querySecret,
-        @RequestBody MultiTenantWebhookRequest request
-    ) {
+            @PathVariable("tenantId") String tenantId,
+            @PathVariable("repoId") String repoId,
+            @RequestHeader(value = "X-Hub-Signature-256", required = false) @Nullable String githubSig,
+            @RequestHeader(value = "X-Gitlab-Token", required = false) @Nullable String gitlabSig,
+            @RequestParam(value = "secret", required = false) @Nullable String querySecret,
+            @RequestBody MultiTenantWebhookRequest request) {
         String branch = request.branch();
         if (branch == null && request.ref() != null) {
-            branch = request.ref().startsWith("refs/heads/") ? request.ref().substring("refs/heads/".length()) : request.ref();
+            branch = request.ref().startsWith("refs/heads/") ? request.ref().substring("refs/heads/".length())
+                    : request.ref();
         }
         if (branch == null || branch.isBlank()) {
             branch = "main";
         }
 
         String commitSha = request.commitSha() != null
-            ? request.commitSha()
-            : (request.after() != null ? request.after() : UUID.randomUUID().toString().substring(0, 8));
+                ? request.commitSha()
+                : (request.after() != null ? request.after() : UUID.randomUUID().toString().substring(0, 8));
 
         Map<String, String> files = request.files() != null ? new HashMap<>(request.files()) : new HashMap<>();
         if (files.isEmpty() && request.yamlContent() != null && !request.yamlContent().isBlank()) {
@@ -787,18 +756,17 @@ public class GitOpsController {
 
         String sigHeader = githubSig != null ? githubSig : (gitlabSig != null ? gitlabSig : querySecret);
         String payloadToVerify = request.rawPayload() != null
-            ? request.rawPayload()
-            : (request.yamlContent() != null ? request.yamlContent() : "");
+                ? request.rawPayload()
+                : (request.yamlContent() != null ? request.yamlContent() : "");
 
         GitOpsWebhookResult result = multiTenantGitOpsService.processWebhook(
-            tenantId,
-            repoId,
-            branch,
-            commitSha,
-            files,
-            sigHeader != null ? sigHeader : "",
-            payloadToVerify
-        );
+                tenantId,
+                repoId,
+                branch,
+                commitSha,
+                files,
+                sigHeader != null ? sigHeader : "",
+                payloadToVerify);
 
         if (result.errors().contains("Invalid HMAC-SHA256 signature")) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(result);
@@ -820,8 +788,8 @@ public class GitOpsController {
         String description = spec.metadata().description() != null ? spec.metadata().description() : "";
 
         String ownerGroup = (spec.rbac() != null && spec.rbac().ownerGroup() != null)
-            ? spec.rbac().ownerGroup()
-            : "platform-engineering";
+                ? spec.rbac().ownerGroup()
+                : "platform-engineering";
         List<String> allowedGroups = spec.rbac() != null ? spec.rbac().allowedGroups() : List.of();
         List<String> allowedUsers = spec.rbac() != null ? spec.rbac().allowedUsers() : List.of();
         boolean requireApproval = spec.rbac() != null && spec.rbac().requireApprovalToDeploy();
@@ -859,9 +827,11 @@ public class GitOpsController {
                     toolNames.add(lt.name());
                     Map<String, Object> toolMap = new HashMap<>();
                     toolMap.put("name", lt.name());
-                    toolMap.put("type", (lt.inlineCode() != null && !lt.inlineCode().isBlank()) ? "inline" : "entrypoint");
+                    toolMap.put("type",
+                            (lt.inlineCode() != null && !lt.inlineCode().isBlank()) ? "inline" : "entrypoint");
                     toolMap.put("description", lt.description());
-                    toolMap.put("entrypoint", lt.entrypoint() != null ? lt.entrypoint() : "worker.tools.custom:" + lt.name());
+                    toolMap.put("entrypoint",
+                            lt.entrypoint() != null ? lt.entrypoint() : "worker.tools.custom:" + lt.name());
                     toolMap.put("inlineCode", lt.inlineCode() != null ? lt.inlineCode() : "");
                     toolMap.put("parametersSchema", lt.parametersSchema());
                     toolMap.put("requireApproval", lt.requireApproval());
@@ -880,8 +850,10 @@ public class GitOpsController {
                     mcpMap.put("name", m.name());
                     mcpMap.put("scope", m.scope());
                     mcpMap.put("transport", m.transport());
-                    if (m.command() != null) mcpMap.put("command", m.command());
-                    if (m.url() != null) mcpMap.put("url", m.url());
+                    if (m.command() != null)
+                        mcpMap.put("command", m.command());
+                    if (m.url() != null)
+                        mcpMap.put("url", m.url());
                     mcpMap.put("env", m.env());
                     mcpMap.put("requiredScopes", m.requiredScopes());
                     mcpMap.put("requireApproval", m.requireApproval());
@@ -899,9 +871,12 @@ public class GitOpsController {
                 stepMap.put("id", step.id());
                 stepMap.put("modelClass", step.modelClass());
                 stepMap.put("tools", step.tools() != null ? step.tools() : List.of());
-                if (step.systemPrompt() != null) stepMap.put("systemPrompt", step.systemPrompt());
-                if (step.outputSchema() != null) stepMap.put("outputSchema", step.outputSchema());
-                if (step.next() != null) stepMap.put("next", step.next());
+                if (step.systemPrompt() != null)
+                    stepMap.put("systemPrompt", step.systemPrompt());
+                if (step.outputSchema() != null)
+                    stepMap.put("outputSchema", step.outputSchema());
+                if (step.next() != null)
+                    stepMap.put("next", step.next());
                 stepMap.put("timeoutSeconds", step.timeoutSeconds());
                 stepsList.add(stepMap);
             }
@@ -915,34 +890,34 @@ public class GitOpsController {
         }
 
         Optional<GitOpsSyncService.ProdHead> prodHead = gitopsService.getProdHead(name);
-        String gitCommitSha = prodHead.map(GitOpsSyncService.ProdHead::commitSha).orElse(gitAgentSyncService.resolveCurrentCommitSha());
+        String gitCommitSha = prodHead.map(GitOpsSyncService.ProdHead::commitSha)
+                .orElse(gitAgentSyncService.resolveCurrentCommitSha());
         String gitBranch = gitAgentSyncService.resolveCurrentGitBranch();
         String deployedAt = prodHead.map(p -> p.deployedAt().toString()).orElse(Instant.now().toString());
 
         return new AgentDto(
-            name,
-            name,
-            version,
-            environment,
-            description,
-            spec.instructions(),
-            spec.inputSchema(),
-            ownerGroup,
-            allowedGroups,
-            allowedUsers,
-            requireApproval,
-            tags,
-            modelClassesMap,
-            spec.modelClasses() != null ? spec.modelClasses() : Map.of(),
-            toolNames,
-            mcpServers,
-            customTools,
-            stepsList,
-            yaml,
-            gitCommitSha,
-            gitBranch,
-            deployedAt
-        );
+                name,
+                name,
+                version,
+                environment,
+                description,
+                spec.instructions(),
+                spec.inputSchema(),
+                ownerGroup,
+                allowedGroups,
+                allowedUsers,
+                requireApproval,
+                tags,
+                modelClassesMap,
+                spec.modelClasses() != null ? spec.modelClasses() : Map.of(),
+                toolNames,
+                mcpServers,
+                customTools,
+                stepsList,
+                yaml,
+                gitCommitSha,
+                gitBranch,
+                deployedAt);
     }
 
     /**
@@ -950,13 +925,13 @@ public class GitOpsController {
      */
     @PostMapping("/analytics/snapshots")
     public ResponseEntity<List<AgentSnapshotRecord>> queryAgentSnapshots(
-        @RequestParam(value = "tenant", defaultValue = "default-tenant") String tenantId,
-        @RequestParam(value = "agent", required = false) @Nullable String agentName,
-        @RequestBody HierarchicalRbacEvaluator.UserPrincipal caller
-    ) {
+            @RequestParam(value = "tenant", defaultValue = "default-tenant") String tenantId,
+            @RequestParam(value = "agent", required = false) @Nullable String agentName,
+            @RequestBody HierarchicalRbacEvaluator.UserPrincipal caller) {
         if (clickHouseConsumer == null) {
             return ResponseEntity.ok(List.of());
         }
         return ResponseEntity.ok(clickHouseConsumer.querySnapshotsWithRbac(tenantId, caller, agentName));
     }
+
 }

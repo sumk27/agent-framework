@@ -306,7 +306,8 @@ public class Application {
             com.agentplatform.security.rbac.HierarchicalRbacEvaluator rbacEvaluator,
             com.agentplatform.security.store.SecurityCredentialStore credentialStore,
             com.agentplatform.security.tokenbroker.TokenBroker tokenBroker) {
-        return new com.agentplatform.mcp.registry.MCPRegistryService(resourceRegistry, rbacEvaluator, credentialStore, tokenBroker);
+        return new com.agentplatform.mcp.registry.MCPRegistryService(resourceRegistry, rbacEvaluator, credentialStore,
+                tokenBroker);
     }
 
     @Bean
@@ -352,7 +353,8 @@ public class Application {
             @Value("${agentplatform.git.dev-branch:dev}") String devBranch,
             @Value("${agentplatform.git.prod-branch:main}") String prodBranch,
             com.agentplatform.gitops.DistributedCacheSyncCoordinator syncCoordinator) {
-        return new GitAgentSyncService(storage, gitopsService, sastAnalyzer, agentsPath, devBranch, prodBranch, syncCoordinator);
+        return new GitAgentSyncService(storage, gitopsService, sastAnalyzer, agentsPath, devBranch, prodBranch,
+                syncCoordinator);
     }
 
     @Bean
@@ -388,7 +390,8 @@ public class Application {
     public com.agentplatform.security.auth.PlatformTokenService platformTokenService(
             PlatformProperties properties) {
         var authProps = properties.auth();
-        String secret = authProps != null ? authProps.jwtSecret() : "default-development-jwt-signing-secret-change-in-production-32bytes";
+        String secret = authProps != null ? authProps.jwtSecret()
+                : "default-development-jwt-signing-secret-change-in-production-32bytes";
         long exp = authProps != null ? authProps.jwtExpirationSeconds() : 86400;
         return new com.agentplatform.security.auth.PlatformTokenService(secret, exp, null);
     }
@@ -400,13 +403,13 @@ public class Application {
         var googleProps = authProps != null ? authProps.google() : null;
         String clientId = googleProps != null ? googleProps.clientId() : "";
         String clientSecret = googleProps != null ? googleProps.clientSecret() : "";
-        String redirectUri = googleProps != null ? googleProps.redirectUri() : "http://localhost:5173/auth/callback/google";
+        String redirectUri = googleProps != null ? googleProps.redirectUri()
+                : "http://localhost:5173/auth/callback/google";
         var allowedDomains = googleProps != null ? googleProps.allowedDomains() : java.util.List.<String>of();
         var adminEmails = googleProps != null ? googleProps.adminEmails() : java.util.List.<String>of();
         var defaultGroups = googleProps != null ? googleProps.defaultGroups() : java.util.List.<String>of("operator");
         return new com.agentplatform.security.auth.GoogleOAuthProvider(
-            clientId, clientSecret, redirectUri, allowedDomains, adminEmails, defaultGroups, null, null
-        );
+                clientId, clientSecret, redirectUri, allowedDomains, adminEmails, defaultGroups, null, null);
     }
 
     @Bean
@@ -434,17 +437,16 @@ public class Application {
                 String providerId = entry.getKey();
                 var p = entry.getValue();
                 registry.registerProvider(new com.agentplatform.security.auth.GenericOIDCProvider(
-                    providerId,
-                    providerId.toUpperCase(java.util.Locale.ROOT),
-                    p.clientId(),
-                    p.clientSecret(),
-                    p.authorizationEndpoint(),
-                    p.tokenEndpoint(),
-                    p.userinfoEndpoint(),
-                    p.defaultGroups(),
-                    null,
-                    null
-                ));
+                        providerId,
+                        providerId.toUpperCase(java.util.Locale.ROOT),
+                        p.clientId(),
+                        p.clientSecret(),
+                        p.authorizationEndpoint(),
+                        p.tokenEndpoint(),
+                        p.userinfoEndpoint(),
+                        p.defaultGroups(),
+                        null,
+                        null));
             }
         }
         return registry;
@@ -458,10 +460,10 @@ public class Application {
             PlatformProperties properties) {
         var authProps = properties.auth();
         var googleProps = authProps != null ? authProps.google() : null;
-        var adminEmails = googleProps != null ? googleProps.adminEmails() : java.util.List.<String>of("admin@company.com");
+        var adminEmails = googleProps != null ? googleProps.adminEmails()
+                : java.util.List.<String>of("admin@company.com");
         var defaultGroups = googleProps != null ? googleProps.defaultGroups() : java.util.List.<String>of("operator");
         return new com.agentplatform.security.auth.UserManagementService(
-            userRepository, providerRegistry, tokenService, adminEmails, defaultGroups
-        );
+                userRepository, providerRegistry, tokenService, adminEmails, defaultGroups);
     }
 }

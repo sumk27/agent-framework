@@ -52,7 +52,6 @@ public class AgentRuntimeController {
         SessionRouter sessionRouter,
         LLMProviderService llmService,
         OpenTelemetryGenAIService telemetryService,
-        @org.springframework.beans.factory.annotation.Autowired(required = false)
         @Nullable ToolExecutionController toolExecutionController
     ) {
         this.agentRepo = agentRepo;
