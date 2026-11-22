@@ -1,0 +1,21 @@
+# AWS EKS Specific Overrides (IRSA & AWS Load Balancer Controller)
+
+cloudProvider: aws
+
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/prod-agent-platform-task-role"
+
+ingress:
+  className: "alb"
+  annotations:
+    alb.ingress.kubernetes.io/scheme: "internet-facing"
+    alb.ingress.kubernetes.io/target-type: "ip"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+
+controlPlane:
+  env:
+    dynamodbEndpoint: "" # Uses real AWS DynamoDB public/VPC endpoint
+    redisUri: "redis://master.agent-redis.xxxxxx.use1.cache.amazonaws.com:6379"
+    kafkaBootstrapServers: "b-1.agent-msk.xxxxxx.c2.kafka.us-east-1.amazonaws.com:9092"

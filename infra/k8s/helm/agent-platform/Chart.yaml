@@ -1,0 +1,12 @@
+apiVersion: v2
+name: agent-platform
+description: Enterprise Multi-Cloud AI Agent Platform Helm Chart (Java 25 Control Plane, Python 3.14 AI Worker Fleet & Web UI)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - ai-agents
+  - enterprise-platform
+  - multi-cloud
+  - java25
+  - python-worker

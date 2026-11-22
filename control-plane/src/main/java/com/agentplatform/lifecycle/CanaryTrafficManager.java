@@ -16,6 +16,7 @@ public class CanaryTrafficManager {
 
     private final AtomicInteger totalCanaryRequests = new AtomicInteger(0);
     private final AtomicInteger failedCanaryRequests = new AtomicInteger(0);
+    private final java.util.List<java.util.function.Consumer<String>> tripListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private static final double MAX_ALLOWED_ERROR_RATE = 0.05; // 5%
 
@@ -62,6 +63,24 @@ public class CanaryTrafficManager {
     public synchronized void tripCircuitBreaker(String reason) {
         this.circuitTripped = true;
         this.canaryWeightPercentage = 0.0;
+        for (var listener : tripListeners) {
+            try {
+                listener.accept(reason);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    public void addTripListener(java.util.function.Consumer<String> listener) {
+        this.tripListeners.add(listener);
+    }
+
+    public String getStableVersion() {
+        return stableVersion;
+    }
+
+    public String getCandidateVersion() {
+        return candidateVersion;
     }
 
     public boolean isCircuitTripped() {

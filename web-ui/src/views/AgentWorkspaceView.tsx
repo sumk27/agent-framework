@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowLeft,
   Code2,
@@ -19,30 +19,48 @@ import { SpecStudioView } from './SpecStudioView';
 import { LiveChatView } from './LiveChatView';
 import { RunInspectorView } from './RunInspectorView';
 import { GitOpsView } from './GitOpsView';
+import { AgentModelsView } from './AgentModelsView';
+import { AgentToolsView } from './AgentToolsView';
 import { ApiClient } from '../api/client';
 import { useToast } from '../components/Toast';
+import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
+import { cn } from '../lib/utils';
 
-export type WorkspaceTab = 'overview' | 'spec' | 'chat' | 'runs' | 'gitops';
+export type WorkspaceTab = 'overview' | 'models' | 'tools' | 'spec' | 'chat' | 'runs' | 'gitops';
 
 interface AgentWorkspaceViewProps {
   agent: AgentDefinition;
   currentUser: UserProfile;
   onBack: () => void;
+  onUpdateAgent?: (updated: AgentDefinition) => void;
 }
 
 export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
   agent,
   currentUser,
   onBack,
+  onUpdateAgent,
 }) => {
   const { toast } = useToast();
+  const [currentAgent, setCurrentAgent] = useState<AgentDefinition>(agent);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [quickPrompt, setQuickPrompt] = useState('Calculate VAT for order #9021');
   const [quickTesting, setQuickTesting] = useState(false);
   const [quickResult, setQuickResult] = useState<string | null>(null);
 
-  const perm = getAgentPermission(currentUser, agent);
+  useEffect(() => {
+    setCurrentAgent(agent);
+  }, [agent]);
+
+  const perm = getAgentPermission(currentUser, currentAgent);
   const isEditable = perm.permission === 'EDIT';
+
+  const handleUpdateAgentState = (updated: AgentDefinition) => {
+    setCurrentAgent(updated);
+    onUpdateAgent?.(updated);
+  };
 
   const handleQuickTest = async () => {
     if (!quickPrompt.trim()) return;
@@ -50,7 +68,7 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
     setQuickResult(null);
     try {
       const res = await ApiClient.createChatCompletion({
-        model: agent.name,
+        model: currentAgent.name,
         messages: [{ role: 'user', content: quickPrompt }],
       });
       setQuickResult(res.choices[0]?.message.content || 'Completed');
@@ -68,6 +86,8 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
 
   const tabs: { id: WorkspaceTab; label: string; icon: React.ReactNode }[] = [
     { id: 'overview', label: 'Overview', icon: <Layers className="w-3.5 h-3.5" /> },
+    { id: 'models', label: 'Models & Tuning', icon: <Cpu className="w-3.5 h-3.5" /> },
+    { id: 'tools', label: 'MCPs & Tools', icon: <Wrench className="w-3.5 h-3.5" /> },
     { id: 'spec', label: 'Specification', icon: <Code2 className="w-3.5 h-3.5" /> },
     { id: 'chat', label: 'Chat Playground', icon: <MessageSquare className="w-3.5 h-3.5" /> },
     { id: 'runs', label: 'Executions & HITL', icon: <PlayCircle className="w-3.5 h-3.5" /> },
@@ -80,7 +100,7 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
       <div className="flex items-center justify-between">
         <button
           onClick={onBack}
-          className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-white transition group focus:outline-none"
+          className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-white transition group focus-visible:ring-2 focus-visible:ring-emerald-500/50 rounded-lg p-1"
         >
           <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition" />
           <span>Back to All Agents</span>
@@ -88,38 +108,34 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
 
         {/* Access Level Badge */}
         {isEditable ? (
-          <div className="flex items-center gap-1.5 text-xs px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 font-mono">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Editor Access &bull; {perm.reason}</span>
-          </div>
+          <Badge variant="success" size="sm" icon={<CheckCircle2 className="w-3.5 h-3.5" />}>
+            Editor Access &bull; {perm.reason}
+          </Badge>
         ) : (
-          <div className="flex items-center gap-1.5 text-xs px-3 py-1 rounded-full bg-slate-900 text-amber-300 border border-slate-800 font-mono">
-            <Lock className="w-3.5 h-3.5 text-amber-400" />
-            <span>Viewer Access (Read-Only) &bull; {perm.reason}</span>
-          </div>
+          <Badge variant="warning" size="sm" icon={<Lock className="w-3.5 h-3.5" />}>
+            Viewer Access (Read-Only) &bull; {perm.reason}
+          </Badge>
         )}
       </div>
 
       {/* Agent Header Card */}
-      <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <Card className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-6">
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-xl font-bold font-mono text-white tracking-tight">{agent.name}</h1>
-            <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-              v{agent.version}
-            </span>
-            {agent.environment === 'prod' ? (
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                Production Head
-              </span>
-            ) : (
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                Development Branch
-              </span>
-            )}
+            <h1 className="text-xl font-bold font-mono text-white tracking-tight">{currentAgent.name}</h1>
+            <Badge variant="outline" size="xs">
+              v{currentAgent.version}
+            </Badge>
+            <Badge
+              variant={currentAgent.environment === 'prod' ? 'success' : 'info'}
+              size="xs"
+              dot
+            >
+              {currentAgent.environment === 'prod' ? 'Production Head' : 'Development Branch'}
+            </Badge>
           </div>
           <p className="text-xs text-slate-400 mt-1.5 max-w-2xl leading-relaxed">
-            {agent.description}
+            {currentAgent.description}
           </p>
         </div>
 
@@ -131,11 +147,12 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition ${
+                className={cn(
+                  'flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors',
                   isActive
                     ? 'bg-slate-800 text-white shadow-sm'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
-                }`}
+                )}
               >
                 {tab.icon}
                 <span>{tab.label}</span>
@@ -143,53 +160,55 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
             );
           })}
         </div>
-      </div>
+      </Card>
 
       {/* Tab Contents */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
           {/* Quick Summary Grid */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-slate-900/60 border border-slate-800 p-4 rounded-xl space-y-1">
+            <Card className="space-y-1">
               <span className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
                 <Cpu className="w-3.5 h-3.5 text-emerald-400" />
-                Dynamic Model Classes
+                Configured Model Classes
               </span>
               <p className="text-sm font-bold text-white font-mono mt-1">
-                {agent.modelClasses.fastCheap}
+                {currentAgent.modelClasses.fastCheap}
               </p>
               <p className="text-[11px] text-slate-500 font-mono">
-                Reasoning: {agent.modelClasses.reasoningHeavy}
+                Reasoning: {currentAgent.modelClasses.reasoningHeavy}
               </p>
-            </div>
+            </Card>
 
-            <div className="bg-slate-900/60 border border-slate-800 p-4 rounded-xl space-y-1">
+            <Card className="space-y-1">
               <span className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
                 <Wrench className="w-3.5 h-3.5 text-blue-400" />
-                Configured Tools ({agent.tools.length})
+                Active Tools & MCPs ({currentAgent.tools.length})
               </span>
               <p className="text-sm font-bold text-white font-mono mt-1 truncate">
-                {agent.tools.join(', ')}
-              </p>
-              <p className="text-[11px] text-slate-500 font-mono">Python AST introspection active</p>
-            </div>
-
-            <div className="bg-slate-900/60 border border-slate-800 p-4 rounded-xl space-y-1">
-              <span className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-                Governance & Governance
-              </span>
-              <p className="text-sm font-bold text-white font-mono mt-1">
-                Owner: {agent.ownerGroup}
+                {currentAgent.tools.join(', ')}
               </p>
               <p className="text-[11px] text-slate-500 font-mono">
-                Approval Required: {agent.requireApprovalToDeploy ? 'Yes' : 'No'}
+                {currentAgent.mcpServers?.length || 0} MCP servers attached
               </p>
-            </div>
+            </Card>
+
+            <Card className="space-y-1">
+              <span className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
+                Governance & RBAC
+              </span>
+              <p className="text-sm font-bold text-white font-mono mt-1">
+                Owner: {currentAgent.ownerGroup}
+              </p>
+              <p className="text-[11px] text-slate-500 font-mono">
+                Approval Required: {currentAgent.requireApprovalToDeploy ? 'Yes' : 'No'}
+              </p>
+            </Card>
           </div>
 
           {/* Quick Interactive Prompt Runner */}
-          <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-2xl space-y-3">
+          <Card className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
                 <Zap className="w-4 h-4 text-emerald-400" /> Quick Agent Probe
@@ -205,42 +224,62 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
                 value={quickPrompt}
                 onChange={(e) => setQuickPrompt(e.target.value)}
                 placeholder="Enter prompt to quickly test agent..."
-                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-slate-700"
+                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white focus:border-slate-700 focus-visible:ring-2 focus-visible:ring-emerald-500/50"
               />
-              <button
+              <Button
+                variant="primary"
+                size="md"
+                loading={quickTesting}
+                disabled={!quickPrompt.trim()}
+                icon={<Send className="w-3.5 h-3.5" />}
                 onClick={handleQuickTest}
-                disabled={quickTesting || !quickPrompt.trim()}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold rounded-xl text-xs transition flex items-center justify-center gap-2 shrink-0 shadow-md shadow-emerald-950/30"
               >
-                <Send className="w-3.5 h-3.5" />
                 {quickTesting ? 'Executing...' : 'Run Quick Probe'}
-              </button>
+              </Button>
             </div>
 
             {quickResult && (
-              <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono space-y-1">
+              <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono space-y-1 animate-fade-in">
                 <span className="text-slate-500 text-[10px] block">Response Output:</span>
                 <p className="text-emerald-300 leading-relaxed">{quickResult}</p>
               </div>
             )}
-          </div>
+          </Card>
         </div>
       )}
 
+      {activeTab === 'models' && (
+        <AgentModelsView
+          agent={currentAgent}
+          currentUser={currentUser}
+          isEditable={isEditable}
+          onUpdateAgent={handleUpdateAgentState}
+        />
+      )}
+
+      {activeTab === 'tools' && (
+        <AgentToolsView
+          agent={currentAgent}
+          currentUser={currentUser}
+          isEditable={isEditable}
+          onUpdateAgent={handleUpdateAgentState}
+        />
+      )}
+
       {activeTab === 'spec' && (
-        <SpecStudioView agent={agent} currentUser={currentUser} />
+        <SpecStudioView agent={currentAgent} currentUser={currentUser} />
       )}
 
       {activeTab === 'chat' && (
-        <LiveChatView agentName={agent.name} />
+        <LiveChatView agentName={currentAgent.name} />
       )}
 
       {activeTab === 'runs' && (
-        <RunInspectorView agentName={agent.name} />
+        <RunInspectorView agentName={currentAgent.name} />
       )}
 
       {activeTab === 'gitops' && (
-        <GitOpsView agentName={agent.name} />
+        <GitOpsView agentName={currentAgent.name} />
       )}
     </div>
   );

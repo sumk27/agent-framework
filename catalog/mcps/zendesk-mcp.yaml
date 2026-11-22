@@ -1,0 +1,13 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: MCPSpec
+metadata:
+  name: zendesk-mcp
+  version: "1.0.0"
+  description: "Enterprise Zendesk MCP Server for ticketing and support resolution"
+spec:
+  scope: group
+  transport: sse
+  url: "https://mcp.zendesk.internal/rpc"
+  healthCheckPath: "/health"
+  requireAuthForHealth: true
+  requiredScopes: ["tickets:read", "tickets:write"]

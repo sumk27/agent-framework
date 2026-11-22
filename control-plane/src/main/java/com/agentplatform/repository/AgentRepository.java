@@ -16,6 +16,8 @@ public interface AgentRepository {
 
     List<AgentSpec> listActiveByEnvironment(String tenantId, String environment);
 
+    List<AgentSpec> listAllSpecs(String tenantId);
+
     AgentSpec saveSpec(String tenantId, AgentSpec spec);
 
     void updateStatus(String tenantId, String agentName, String version, String status);

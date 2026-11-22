@@ -97,6 +97,11 @@ public class RedisStorage implements PlatformStorage {
     }
 
     @Override
+    public List<AgentSpec> listAllSpecs(String tenantId) {
+        return localFallback.listAllSpecs(tenantId);
+    }
+
+    @Override
     public AgentSpec saveSpec(String tenantId, AgentSpec spec) {
         localFallback.saveSpec(tenantId, spec);
         try {

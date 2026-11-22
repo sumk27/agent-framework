@@ -1,0 +1,62 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: finance-tax-agent
+  version: "1.2.0"
+  environment: prod
+  author: "finance-tax-team@company.com"
+  description: "Cross-border Tax, VAT Calculation & Financial Reconciliation Agent"
+  tags: ["finance", "tax", "accounting", "pci-dss"]
+
+rbac:
+  ownerGroup: "finance"
+  allowedGroups: ["finance", "leadership"]
+  allowedUsers: ["alice@company.com"]
+  requireApprovalToDeploy: true
+
+modelClasses:
+  FAST_CALC:
+    provider: openai
+    modelName: gpt-4o-mini
+    temperature: 0.0
+  COMPLIANCE_REASONING:
+    provider: openai
+    modelName: gpt-4o
+    temperature: 0.1
+
+steps:
+  - id: parse_transaction
+    modelClass: FAST_CALC
+    tools: ["calculate_corporate_tax"]
+  - id: audit_reconciliation
+    modelClass: COMPLIANCE_REASONING
+    tools: ["financial_ledger_mcp"]
+
+caching:
+  enabled: true
+  strategy: exact_prefix
+  ttlSeconds: 7200
+
+tools:
+  local:
+    - name: calculate_corporate_tax
+      inlineCode: |
+        def calculate_tax(income: float, country: str) -> dict:
+            rates = {"US": 0.21, "UK": 0.25, "DE": 0.30, "SG": 0.17}
+            rate = rates.get(country.upper(), 0.20)
+            return {"country": country, "rate": rate, "tax_amount": income * rate}
+      description: "Computes corporate income tax by jurisdiction"
+      requireApproval: false
+
+  mcp:
+    - name: financial_ledger_mcp
+      scope: group
+      transport: sse
+      url: "https://ledger.finance.internal/mcp"
+      healthCheckPath: "/health"
+      requireAuthForHealth: true
+      requiredScopes: ["ledger:read", "audit:write"]
+
+telemetry:
+  enabled: true
+  exporters: ["otel", "prometheus"]

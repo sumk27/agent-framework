@@ -1,0 +1,63 @@
+{{- if .Values.networkPolicy.enabled -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-worker-isolation
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: python-worker
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Restrict ingress to control-plane pods only
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: control-plane
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    # Allow DNS
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Allow internet egress (for web tools and remote MCPs) BUT block cloud metadata!
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32 # Block AWS / GCP / Azure Instance Metadata Service (IMDS)
+              - 10.0.0.0/8         # Block internal VPC probing
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-control-plane-policy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-plane
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Allow traffic from Ingress and Web UI
+    - ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # Allow egress to external APIs, Kafka, Redis, Temporal, and Python Worker fleet
+    - {}
+{{- end }}

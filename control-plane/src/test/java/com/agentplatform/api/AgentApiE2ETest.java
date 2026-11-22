@@ -31,6 +31,9 @@ class AgentApiE2ETest {
     @Autowired
     private GitOpsSyncService gitopsService;
 
+    @Autowired
+    private com.agentplatform.security.store.SecurityCredentialStore credentialStore;
+
     @Test
     void shouldExecuteOpenAiCompatibleChatCompletion() throws Exception {
         String requestJson = """
@@ -54,6 +57,46 @@ class AgentApiE2ETest {
                 org.hamcrest.Matchers.containsString("customer-support-agent")
             ))
             .andExpect(jsonPath("$.usage.total_tokens").isNumber());
+    }
+
+    @Test
+    void shouldListDeclarativeAgentsLoadedFromGit() throws Exception {
+        mockMvc.perform(get("/v1/agents"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$").isArray())
+            .andExpect(jsonPath("$[?(@.name == 'customer-support-agent')]").exists())
+            .andExpect(jsonPath("$[?(@.name == 'customer-support-agent')].modelClasses.fastCheap").exists())
+            .andExpect(jsonPath("$[?(@.name == 'finance-tax-agent')]").exists());
+    }
+
+    @Test
+    void shouldGetSingleAgentSpecFromCache() throws Exception {
+        mockMvc.perform(get("/v1/agents/customer-support-agent"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.name").value("customer-support-agent"))
+            .andExpect(jsonPath("$.version").value("1.0.0"))
+            .andExpect(jsonPath("$.tools").isArray())
+            .andExpect(jsonPath("$.customTools").isArray());
+    }
+
+    @Test
+    void shouldTriggerOnDemandGitSyncWithConfigurableBranchAndEnv() throws Exception {
+        mockMvc.perform(post("/v1/git/sync")
+                .param("branch", "dev")
+                .param("environment", "dev"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.success").value(true))
+            .andExpect(jsonPath("$.branch").value("dev"))
+            .andExpect(jsonPath("$.environment").value("dev"))
+            .andExpect(jsonPath("$.agentsLoaded").isNumber());
+
+        mockMvc.perform(post("/v1/git/sync")
+                .param("branch", "main")
+                .param("environment", "prod"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.success").value(true))
+            .andExpect(jsonPath("$.branch").value("main"))
+            .andExpect(jsonPath("$.environment").value("prod"));
     }
 
     @Test
@@ -431,5 +474,486 @@ class AgentApiE2ETest {
             .andExpect(jsonPath("$.secretsRedacted").value(true))
             .andExpect(jsonPath("$.output").value(org.hamcrest.Matchers.containsString("[REDACTED_AWS_KEY]")))
             .andExpect(jsonPath("$.output").value(org.hamcrest.Matchers.containsString("Bearer [REDACTED_TOKEN]")));
+    }
+
+    @Test
+    void shouldGenerateToolViaBuilderEndpoint() throws Exception {
+        String requestJson = """
+            {
+              "toolName": "discount_calculator",
+              "taskDescription": "Calculate 10% discount on order amount",
+              "requestedInputs": "amount: float",
+              "maxRetries": 2
+            }
+            """;
+
+        mockMvc.perform(post("/v1/tools/generate")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(requestJson))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.toolName").value("discount_calculator"))
+            .andExpect(jsonPath("$.inlineCode").value(org.hamcrest.Matchers.containsString("def run")))
+            .andExpect(jsonPath("$.testCode").value(org.hamcrest.Matchers.containsString("def test_")))
+            .andExpect(jsonPath("$.attempts").isNumber());
+    }
+
+    @Test
+    void shouldConfigureAndTriggerAgentCronSchedule() throws Exception {
+        String scheduleJson = """
+            {
+              "enabled": true,
+              "cron": "0 0 12 * * ?",
+              "timezone": "UTC",
+              "defaultPrompt": "Run daily customer satisfaction audit",
+              "catchupWindowSeconds": 1800
+            }
+            """;
+
+        // 1. Update Schedule
+        mockMvc.perform(post("/v1/agents/customer-support-agent/schedule")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(scheduleJson))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.agentName").value("customer-support-agent"))
+            .andExpect(jsonPath("$.enabled").value(true))
+            .andExpect(jsonPath("$.cron").value("0 0 12 * * ?"));
+
+        // 2. Query Schedule
+        mockMvc.perform(get("/v1/agents/customer-support-agent/schedule"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.agentName").value("customer-support-agent"))
+            .andExpect(jsonPath("$.cron").value("0 0 12 * * ?"))
+            .andExpect(jsonPath("$.nextTriggerAt").isNotEmpty());
+
+        // 3. Trigger Scheduled Run
+        mockMvc.perform(post("/v1/agents/customer-support-agent/schedule/trigger"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("TRIGGERED"))
+            .andExpect(jsonPath("$.runId").value(org.hamcrest.Matchers.startsWith("sched_")));
+    }
+
+    @Test
+    void shouldRegisterAndEvaluateUniversalResourceGovernance() throws Exception {
+        String resourceJson = """
+            {
+              "arn": "arn:agentplatform:acme:agent:dept/support/customer-bot",
+              "type": "AGENT",
+              "name": "customer-bot",
+              "acl": {
+                "primaryOwner": "admin-user",
+                "ownerGroup": "support-leads",
+                "groupRules": [
+                  {"groupPath": "support/**", "allowedActions": ["agent:execute", "agent:view"], "role": "MEMBER"}
+                ],
+                "userRules": [],
+                "inheritParentAcl": true,
+                "explicitDenyActions": ["agent:delete"]
+              },
+              "spec": {"version": "1.0.0"},
+              "tags": {"tier": "prod"}
+            }
+            """;
+
+        mockMvc.perform(post("/v1/resources")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(resourceJson))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.name").value("customer-bot"))
+            .andExpect(jsonPath("$.type").value("AGENT"));
+
+        // Evaluate Authorization: Support tier-1 agent allowed to execute
+        String authReq = """
+            {
+              "userId": "dave",
+              "tenantId": "acme",
+              "groups": ["support/tier1"],
+              "isSystemAdmin": false,
+              "targetArn": "arn:agentplatform:acme:agent:dept/support/customer-bot",
+              "action": "agent:execute"
+            }
+            """;
+
+        mockMvc.perform(post("/v1/auth/evaluate")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(authReq))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.allowed").value(true));
+
+        // Evaluate Authorization: Support member denied agent:delete because of explicitDenyActions
+        String denyReq = """
+            {
+              "userId": "dave",
+              "tenantId": "acme",
+              "groups": ["support/tier1"],
+              "isSystemAdmin": false,
+              "targetArn": "arn:agentplatform:acme:agent:dept/support/customer-bot",
+              "action": "agent:delete"
+            }
+            """;
+
+        mockMvc.perform(post("/v1/auth/evaluate")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(denyReq))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.allowed").value(false))
+            .andExpect(jsonPath("$.reason").value(org.hamcrest.Matchers.containsString("Explicit DENY matched")));
+    }
+
+    @Test
+    void shouldDeployMcpDefinitionAndInvokeWithRbac() throws Exception {
+        // 1. Seed credential in SecurityCredentialStore for ecommerce group
+        credentialStore.saveCredential(new com.agentplatform.security.store.CredentialRecord(
+            "acme", "GROUP", "ecommerce", "stripe_key", "sk_live_ecomm_sec", "API_KEY", null, Map.of()
+        ));
+
+        // 2. Register MCP Blueprint
+        String mcpDefJson = """
+            {
+              "tenantId": "acme",
+              "name": "stripe",
+              "description": "Stripe Payments MCP",
+              "toolSchemas": [
+                {"name": "charge", "description": "Charge card", "inputSchema": {}, "sensitive": false}
+              ],
+              "metadata": {"version": "v1"},
+              "acl": {
+                "primaryOwner": "admin",
+                "groupRules": [],
+                "userRules": [],
+                "inheritParentAcl": false,
+                "explicitDenyActions": []
+              }
+            }
+            """;
+
+        mockMvc.perform(post("/v1/mcp/definitions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(mcpDefJson))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.name").value("stripe"));
+
+        // 3. Deploy MCP Instance for Ecommerce Team
+        String mcpInstJson = """
+            {
+              "tenantId": "acme",
+              "instanceName": "stripe-prod",
+              "definitionName": "stripe",
+              "teamGroup": "ecommerce",
+              "environment": "prod",
+              "endpoint": "https://mcp.internal/stripe",
+              "credentialKeyRef": "stripe_key",
+              "config": {"maxRetries": 3},
+              "acl": {
+                "primaryOwner": "admin",
+                "ownerGroup": "ecommerce",
+                "groupRules": [
+                  {"groupPath": "ecommerce/**", "allowedActions": ["tool:execute"], "role": "OPERATOR"}
+                ],
+                "userRules": [],
+                "inheritParentAcl": false,
+                "explicitDenyActions": []
+              }
+            }
+            """;
+
+        mockMvc.perform(post("/v1/mcp/instances")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(mcpInstJson))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.name").value("stripe-prod"));
+
+        // 4. Invoke child tool with authorized user
+        String invokeJson = """
+            {
+              "tenantId": "acme",
+              "toolArn": "arn:agentplatform:acme:mcp:instance/ecommerce/prod/stripe-prod/tool/charge",
+              "userId": "sarah",
+              "userGroups": ["ecommerce/checkout"],
+              "arguments": {"amount": 500}
+            }
+            """;
+
+        mockMvc.perform(post("/v1/mcp/instances/invoke")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(invokeJson))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("SUCCESS"))
+            .andExpect(jsonPath("$.authorized").value(true))
+            .andExpect(jsonPath("$.credentialResolved").value(true));
+
+        // 5. Invoke child tool with unauthorized user
+        String unauthorizedInvoke = """
+            {
+              "tenantId": "acme",
+              "toolArn": "arn:agentplatform:acme:mcp:instance/ecommerce/prod/stripe-prod/tool/charge",
+              "userId": "mallory",
+              "userGroups": ["guest"],
+              "arguments": {"amount": 500}
+            }
+            """;
+
+        mockMvc.perform(post("/v1/mcp/instances/invoke")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(unauthorizedInvoke))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.error").value("AUTHORIZATION_DENIED"));
+    }
+
+    @Test
+    void shouldGovernVectorDatabaseAndCollections() throws Exception {
+        // 1. Register Vector Cluster
+        String clusterJson = """
+            {
+              "tenantId": "acme",
+              "clusterName": "milvus-cluster",
+              "engineType": "MILVUS",
+              "endpoint": "http://milvus.internal:19530",
+              "connectionConfig": {},
+              "acl": {
+                "primaryOwner": "admin",
+                "ownerGroup": "infra",
+                "groupRules": [
+                  {"groupPath": "data-engineering/**", "allowedActions": ["vectordb:create_database"], "role": "ADMIN"}
+                ],
+                "userRules": [],
+                "inheritParentAcl": false,
+                "explicitDenyActions": []
+              }
+            }
+            """;
+
+        mockMvc.perform(post("/v1/vectordb/clusters")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(clusterJson))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.name").value("milvus-cluster"));
+
+        // 2. Data engineering creates database
+        String dbJson = """
+            {
+              "tenantId": "acme",
+              "clusterName": "milvus-cluster",
+              "databaseName": "search_db",
+              "config": {},
+              "acl": {
+                "primaryOwner": "dan",
+                "ownerGroup": "data-engineering",
+                "groupRules": [
+                  {"groupPath": "data-engineering/**", "allowedActions": ["vectordb:create_collection", "vectordb:read"], "role": "MEMBER"}
+                ],
+                "userRules": [],
+                "inheritParentAcl": true,
+                "explicitDenyActions": []
+              },
+              "userId": "dan",
+              "userGroups": ["data-engineering/search"]
+            }
+            """;
+
+        mockMvc.perform(post("/v1/vectordb/databases")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(dbJson))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.name").value("search_db"));
+
+        // 3. Create collection
+        String collJson = """
+            {
+              "tenantId": "acme",
+              "clusterName": "milvus-cluster",
+              "databaseName": "search_db",
+              "collectionName": "products_v2",
+              "dimension": 768,
+              "distanceMetric": "COSINE",
+              "indexConfig": {},
+              "acl": {
+                "primaryOwner": "dan",
+                "groupRules": [],
+                "userRules": [],
+                "inheritParentAcl": true,
+                "explicitDenyActions": []
+              },
+              "userId": "dan",
+              "userGroups": ["data-engineering/search"]
+            }
+            """;
+
+        mockMvc.perform(post("/v1/vectordb/collections")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(collJson))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.name").value("products_v2"));
+
+        // 4. Evaluate read on collection (inherits from DB)
+        String evalJson = """
+            {
+              "collectionArn": "arn:agentplatform:acme:vectordb:collection/milvus-cluster/search_db/products_v2",
+              "action": "vectordb:read",
+              "userId": "dan",
+              "tenantId": "acme",
+              "userGroups": ["data-engineering/search"]
+            }
+            """;
+
+        mockMvc.perform(post("/v1/vectordb/evaluate")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(evalJson))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.allowed").value(true));
+    }
+
+    @Test
+    void shouldRegisterTenantGitRepoAndProcessWebhook() throws Exception {
+        String repoJson = """
+            {
+              "tenantId": "e2e-tenant",
+              "repoId": "agent-catalog-repo",
+              "gitUrl": "https://github.com/e2e-tenant/agent-catalog.git",
+              "defaultBranch": "main",
+              "targetEnvironment": "production",
+              "webhookSecret": "",
+              "targetNamespace": "e2e-tenant-ns",
+              "autoPromoteOnMerge": true,
+              "specPaths": ["agents/**.yaml"],
+              "metadata": {"team": "core-ai"}
+            }
+            """;
+
+        // 1. Register tenant repo
+        mockMvc.perform(post("/v1/gitops/repos")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(repoJson))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.tenantId").value("e2e-tenant"))
+            .andExpect(jsonPath("$.repoId").value("agent-catalog-repo"));
+
+        // 2. List tenant repos
+        mockMvc.perform(get("/v1/gitops/repos")
+                .param("tenantId", "e2e-tenant"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].repoId").value("agent-catalog-repo"));
+
+        // 3. Process Webhook with agent spec YAML
+        String specYaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: "e2e-webhook-agent"
+              version: "1.0.0"
+              environment: "production"
+              author: "gitops-bot"
+              description: "E2E GitOps Webhook Agent"
+            modelClasses:
+              default:
+                provider: "openai"
+                modelName: "gpt-4o"
+                temperature: 0.1
+            """;
+
+        String webhookJson = """
+            {
+              "ref": "refs/heads/main",
+              "after": "987abc12",
+              "yamlContent": %s
+            }
+            """.formatted(com.fasterxml.jackson.databind.ObjectMapper.class.getDeclaredConstructor().newInstance().writeValueAsString(specYaml));
+
+        mockMvc.perform(post("/v1/gitops/webhooks/e2e-tenant/agent-catalog-repo")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(webhookJson))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.success").value(true))
+            .andExpect(jsonPath("$.tenantId").value("e2e-tenant"))
+            .andExpect(jsonPath("$.processedAgents[0]").value("e2e-webhook-agent (PROD 1.0.0)"));
+    }
+
+    @Test
+    void shouldExecuteDeclarativeHttpToolConfiguredInYaml() throws Exception {
+        String yamlWithHttpTool = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: order-tracking-agent
+              version: "1.0.0"
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            tools:
+              http:
+                - name: track_shipment
+                  description: "REST API call to track order shipment"
+                  method: GET
+                  url: "https://logistics.internal/v1/shipments/{{trackingNumber}}"
+                  timeoutSeconds: 15
+                  requireApproval: false
+            """;
+
+        AgentSpec spec = SpecParser.parseYaml(yamlWithHttpTool);
+        gitopsService.deployToDev("main", spec);
+
+        String execRequest = """
+            {
+              "toolName": "track_shipment",
+              "arguments": {
+                "trackingNumber": "TRK-987654"
+              }
+            }
+            """;
+
+        mockMvc.perform(post("/v1/agents/order-tracking-agent/tools/execute")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(execRequest))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("EXECUTED"))
+            .andExpect(jsonPath("$.output").value("HTTP GET to https://logistics.internal/v1/shipments/TRK-987654 completed successfully with status 200"));
+    }
+
+    @Test
+    void shouldRecordAgentVersionSnapshotOnPromotionAndEnforceRbac() throws Exception {
+        String agentName = "finance-tax-agent";
+        gitopsService.setProdHead(agentName, "1.2.0", "sha_100");
+
+        String devYaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: finance-tax-agent
+              version: "1.3.0"
+              baseVersion: "1.2.0"
+            rbac:
+              ownerGroup: finance-team
+              allowedGroups: ["finance-team", "auditors"]
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            """;
+
+        AgentSpec spec = SpecParser.parseYaml(devYaml);
+        gitopsService.deployToDev("feature/tax-2026", spec);
+
+        // 1. Promote to Prod -> triggers snapshot creation!
+        mockMvc.perform(post("/v1/agents/finance-tax-agent/promote")
+                .param("branch", "feature/tax-2026"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("PROMOTED"))
+            .andExpect(jsonPath("$.version").value("1.3.0"));
+
+        // 2. Query snapshots as unauthorized user (engineering intern)
+        String internQuery = """
+            {
+              "userId": "intern-alex",
+              "tenantId": "default-tenant",
+              "groups": ["engineering"],
+              "isSystemAdmin": false
+            }
+            """;
+
+        mockMvc.perform(post("/v1/analytics/snapshots")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(internQuery))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$").isArray());
     }
 }

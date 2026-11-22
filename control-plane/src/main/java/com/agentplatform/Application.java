@@ -1,5 +1,6 @@
 package com.agentplatform;
 
+import com.agentplatform.analytics.ClickHouseRunResultConsumer;
 import com.agentplatform.cluster.ClusterConfigStore;
 import com.agentplatform.cluster.DynamoDbClusterConfigStore;
 import com.agentplatform.cluster.RedisClientProvider;
@@ -15,27 +16,41 @@ import com.agentplatform.messaging.RunResultPublisher;
 import com.agentplatform.repository.InMemoryStorage;
 import com.agentplatform.repository.PlatformStorage;
 import com.agentplatform.repository.RedisStorage;
+import com.agentplatform.repository.claimcheck.S3ClaimCheckStore;
 import com.agentplatform.security.store.DynamoSecurityStore;
 import com.agentplatform.security.store.SecurityCredentialStore;
 import com.agentplatform.telemetry.OpenTelemetryGenAIService;
+import com.agentplatform.gitops.TenantGitRepoRegistry;
+import com.agentplatform.gitops.MultiTenantGitOpsService;
+import com.agentplatform.gitops.GitAgentSyncService;
 import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.SocketOptions;
 import io.lettuce.core.api.StatefulRedisConnection;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import com.agentplatform.config.PlatformProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.s3.S3Client;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.Properties;
 
 @SpringBootApplication
+@EnableConfigurationProperties(PlatformProperties.class)
 public class Application {
 
     private static final Logger log = LoggerFactory.getLogger(Application.class);
@@ -46,13 +61,12 @@ public class Application {
 
     @Bean
     public RedisClientProvider redisClientProvider(
-        @Value("${agentplatform.ephemeral.redis-uri:redis://localhost:6379}") String redisUri
-    ) {
+            @Value("${agentplatform.ephemeral.redis-uri:redis://localhost:6379}") String redisUri) {
         try {
             RedisClient client = RedisClient.create(redisUri);
             client.setOptions(ClientOptions.builder()
-                .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(1200)).build())
-                .build());
+                    .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(1200)).build())
+                    .build());
             StatefulRedisConnection<String, String> connection = client.connect();
             String pong = connection.sync().ping();
             if ("PONG".equalsIgnoreCase(pong)) {
@@ -66,16 +80,78 @@ public class Application {
     }
 
     @Bean
-    public ClusterConfigStore clusterConfigStore(RedisClientProvider redisProvider) {
-        if (redisProvider.isConnected()) {
-            return new RedisClusterConfigStore(redisProvider.connection());
+    public @Nullable DynamoDbClient dynamoDbClient(
+            @Value("${agentplatform.security.dynamodb-endpoint:}") String endpoint,
+            @Value("${aws.region:us-east-1}") String region,
+            Environment env) {
+        boolean isCluster = Arrays.asList(env.getActiveProfiles()).contains("cluster");
+        if (isCluster || (endpoint != null && !endpoint.isBlank())) {
+            try {
+                var builder = DynamoDbClient.builder()
+                        .region(Region.of(region));
+                if (endpoint != null && !endpoint.isBlank()) {
+                    builder.endpointOverride(URI.create(endpoint));
+                    builder.credentialsProvider(StaticCredentialsProvider.create(
+                            AwsBasicCredentials.create("localKey", "localSecret")));
+                }
+                return builder.build();
+            } catch (Exception e) {
+                log.info("DynamoDB client init failed ({}), falling back to in-memory: {}", endpoint, e.getMessage());
+            }
         }
-        return new DynamoDbClusterConfigStore();
+        return null;
     }
 
     @Bean
-    public GitOpsSyncService gitOpsSyncService(ClusterConfigStore configStore) {
-        return new GitOpsSyncService(configStore, null, "default-tenant");
+    public @Nullable S3Client s3Client(
+            @Value("${agentplatform.storage.s3-endpoint:}") String endpoint,
+            @Value("${aws.region:us-east-1}") String region,
+            Environment env) {
+        boolean isCluster = Arrays.asList(env.getActiveProfiles()).contains("cluster");
+        if (isCluster || (endpoint != null && !endpoint.isBlank())) {
+            try {
+                var builder = S3Client.builder()
+                        .region(Region.of(region));
+                if (endpoint != null && !endpoint.isBlank()) {
+                    builder.endpointOverride(URI.create(endpoint));
+                    builder.forcePathStyle(true);
+                    builder.credentialsProvider(StaticCredentialsProvider.create(
+                            AwsBasicCredentials.create("localKey", "localSecret")));
+                }
+                return builder.build();
+            } catch (Exception e) {
+                log.info("S3 client init failed ({}), falling back to local claim check: {}", endpoint, e.getMessage());
+            }
+        }
+        return null;
+    }
+
+    @Bean
+    public S3ClaimCheckStore s3ClaimCheckStore(@Nullable S3Client s3Client) {
+        return new S3ClaimCheckStore(s3Client);
+    }
+
+    @Bean
+    public ClusterConfigStore clusterConfigStore(
+            RedisClientProvider redisProvider,
+            @Nullable DynamoDbClient dynamoDbClient) {
+        if (redisProvider.isConnected()) {
+            return new RedisClusterConfigStore(redisProvider.connection());
+        }
+        return new DynamoDbClusterConfigStore(dynamoDbClient);
+    }
+
+    @Bean
+    public com.agentplatform.lifecycle.VerificationGate verificationGate() {
+        return new com.agentplatform.lifecycle.VerificationGate();
+    }
+
+    @Bean
+    public GitOpsSyncService gitOpsSyncService(
+            ClusterConfigStore configStore,
+            com.agentplatform.lifecycle.VerificationGate verificationGate,
+            com.agentplatform.security.sast.AgentSASTAnalyzer sastAnalyzer) {
+        return new GitOpsSyncService(configStore, null, verificationGate, sastAnalyzer, "default-tenant");
     }
 
     @Bean
@@ -101,10 +177,9 @@ public class Application {
 
     @Bean
     public RunResultPublisher runResultPublisher(
-        @Value("${agentplatform.messaging.kafka-bootstrap-servers:localhost:9092}") String bootstrapServers,
-        @Value("${agentplatform.messaging.topic:agent-run-results-v1}") String topic,
-        Environment env
-    ) {
+            @Value("${agentplatform.messaging.kafka-bootstrap-servers:localhost:9092}") String bootstrapServers,
+            @Value("${agentplatform.messaging.topic:agent-run-results-v1}") String topic,
+            Environment env) {
         boolean isCluster = Arrays.asList(env.getActiveProfiles()).contains("cluster");
         if (isCluster) {
             try {
@@ -114,20 +189,28 @@ public class Application {
                 props.put("value.serializer", "org.apache.kafka.common.serialization.StringSerializer");
                 props.put("acks", "1");
                 props.put("retries", 3);
-                org.apache.kafka.clients.producer.KafkaProducer<String, String> producer =
-                    new org.apache.kafka.clients.producer.KafkaProducer<>(props);
+                org.apache.kafka.clients.producer.KafkaProducer<String, String> producer = new org.apache.kafka.clients.producer.KafkaProducer<>(
+                        props);
                 log.info("Successfully connected to Apache Kafka broker at {}", bootstrapServers);
                 return new KafkaRunResultPublisher(producer, topic);
             } catch (Exception e) {
-                log.warn("Failed to connect to Kafka at {} - falling back to in-memory publisher: {}", bootstrapServers, e.getMessage());
+                log.warn("Failed to connect to Kafka at {} - falling back to in-memory publisher: {}", bootstrapServers,
+                        e.getMessage());
             }
         }
         return new InMemoryRunResultPublisher();
     }
 
     @Bean
-    public SecurityCredentialStore securityCredentialStore() {
-        return new DynamoSecurityStore();
+    public SecurityCredentialStore securityCredentialStore(@Nullable DynamoDbClient dynamoDbClient) {
+        return new DynamoSecurityStore(dynamoDbClient);
+    }
+
+    @Bean
+    public ClickHouseRunResultConsumer clickHouseRunResultConsumer(
+            @Value("${agentplatform.analytics.clickhouse-url:http://localhost:8123}") String clickhouseUrl,
+            @Value("${agentplatform.analytics.table:agent_execution_metrics}") String table) {
+        return new ClickHouseRunResultConsumer(clickhouseUrl, table, 50);
     }
 
     @Bean
@@ -136,7 +219,14 @@ public class Application {
     }
 
     @Bean
-    public com.agentplatform.rag.retrieval.VectorStore vectorStore() {
+    public com.agentplatform.rag.retrieval.VectorStore vectorStore(
+            @Value("${agentplatform.rag.qdrant-url:http://localhost:6333}") String qdrantUrl,
+            @Value("${agentplatform.rag.collection:agent_knowledge_base}") String collection,
+            Environment env) {
+        boolean isCluster = Arrays.asList(env.getActiveProfiles()).contains("cluster");
+        if (isCluster) {
+            return new com.agentplatform.rag.retrieval.QdrantVectorStore(qdrantUrl, collection, 64);
+        }
         return new com.agentplatform.rag.retrieval.InMemoryVectorStore();
     }
 
@@ -152,9 +242,8 @@ public class Application {
 
     @Bean
     public com.agentplatform.rag.retrieval.HybridRAGSearchEngine hybridRAGSearchEngine(
-        com.agentplatform.rag.retrieval.VectorStore vectorStore,
-        com.agentplatform.rag.retrieval.LexicalStore lexicalStore
-    ) {
+            com.agentplatform.rag.retrieval.VectorStore vectorStore,
+            com.agentplatform.rag.retrieval.LexicalStore lexicalStore) {
         return new com.agentplatform.rag.retrieval.HybridRAGSearchEngine(vectorStore, lexicalStore);
     }
 
@@ -162,4 +251,135 @@ public class Application {
     public com.agentplatform.orchestration.hooks.HookExecutionEngine hookExecutionEngine() {
         return new com.agentplatform.orchestration.hooks.HookExecutionEngine();
     }
+
+    @Bean
+    public com.agentplatform.llm.LLMProviderService llmProviderService() {
+        return new com.agentplatform.llm.DefaultLLMProviderService();
+    }
+
+    @Bean
+    public com.agentplatform.security.sast.AgentSASTAnalyzer agentSASTAnalyzer() {
+        return new com.agentplatform.security.sast.AgentSASTAnalyzer();
+    }
+
+    @Bean
+    public com.agentplatform.orchestration.activity.RemoteWorkerClient remoteWorkerClient() {
+        return new com.agentplatform.orchestration.activity.RemoteWorkerClient();
+    }
+
+    @Bean
+    public com.agentplatform.builder.CodeBuilderService codeBuilderService(
+            com.agentplatform.llm.LLMProviderService llmService,
+            com.agentplatform.security.sast.AgentSASTAnalyzer sastAnalyzer,
+            com.agentplatform.orchestration.activity.RemoteWorkerClient workerClient,
+            @Value("${agentplatform.worker.endpoints:http://localhost:8000}") String workerEndpoints) {
+        String primary = workerEndpoints.split(",")[0].trim();
+        return new com.agentplatform.builder.CodeBuilderService(llmService, sastAnalyzer, workerClient, primary);
+    }
+
+    @Bean
+    public com.agentplatform.scheduler.AgentSchedulerService agentSchedulerService(
+            com.agentplatform.repository.PlatformStorage storage,
+            com.agentplatform.lifecycle.GitOpsSyncService gitopsService,
+            com.agentplatform.cluster.ClusterConfigStore configStore,
+            com.agentplatform.orchestration.workflow.TemporalClientProvider temporalProvider) {
+        return new com.agentplatform.scheduler.AgentSchedulerService(storage, gitopsService, configStore, storage,
+                temporalProvider);
+    }
+
+    @Bean
+    public com.agentplatform.security.rbac.HierarchicalRbacEvaluator hierarchicalRbacEvaluator() {
+        return new com.agentplatform.security.rbac.HierarchicalRbacEvaluator();
+    }
+
+    @Bean
+    public com.agentplatform.security.resource.ResourceRegistry resourceRegistry(
+            com.agentplatform.cluster.ClusterConfigStore configStore) {
+        return new com.agentplatform.security.resource.ClusterConfigResourceRegistry(configStore);
+    }
+
+    @Bean
+    public com.agentplatform.mcp.registry.MCPRegistryService mcpRegistryService(
+            com.agentplatform.security.resource.ResourceRegistry resourceRegistry,
+            com.agentplatform.security.rbac.HierarchicalRbacEvaluator rbacEvaluator,
+            com.agentplatform.security.store.SecurityCredentialStore credentialStore,
+            com.agentplatform.security.tokenbroker.TokenBroker tokenBroker) {
+        return new com.agentplatform.mcp.registry.MCPRegistryService(resourceRegistry, rbacEvaluator, credentialStore, tokenBroker);
+    }
+
+    @Bean
+    public com.agentplatform.rag.registry.VectorDBRegistryService vectorDBRegistryService(
+            com.agentplatform.security.resource.ResourceRegistry resourceRegistry,
+            com.agentplatform.security.rbac.HierarchicalRbacEvaluator rbacEvaluator) {
+        return new com.agentplatform.rag.registry.VectorDBRegistryService(resourceRegistry, rbacEvaluator);
+    }
+
+    @Bean
+    public TenantGitRepoRegistry tenantGitRepoRegistry(ClusterConfigStore configStore) {
+        return new TenantGitRepoRegistry(configStore);
+    }
+
+    @Bean
+    public MultiTenantGitOpsService multiTenantGitOpsService(
+            TenantGitRepoRegistry repoRegistry,
+            GitOpsSyncService gitopsService,
+            PlatformStorage storage,
+            com.agentplatform.security.sast.AgentSASTAnalyzer sastAnalyzer) {
+        return new MultiTenantGitOpsService(repoRegistry, gitopsService, storage, sastAnalyzer);
+    }
+
+    @Bean
+    public com.agentplatform.gitops.DistributedCacheSyncCoordinator distributedCacheSyncCoordinator(
+            RedisClientProvider redisProvider,
+            PlatformStorage storage,
+            GitOpsSyncService gitopsService) {
+        return new com.agentplatform.gitops.DistributedCacheSyncCoordinator(redisProvider, storage, gitopsService);
+    }
+
+    @Bean
+    public com.agentplatform.gitops.GitPromotionAuditService gitPromotionAuditService() {
+        return new com.agentplatform.gitops.GitPromotionAuditService();
+    }
+
+    @Bean
+    public GitAgentSyncService gitAgentSyncService(
+            PlatformStorage storage,
+            GitOpsSyncService gitopsService,
+            com.agentplatform.security.sast.AgentSASTAnalyzer sastAnalyzer,
+            @Value("${agentplatform.git.agents-path:agents}") String agentsPath,
+            @Value("${agentplatform.git.dev-branch:dev}") String devBranch,
+            @Value("${agentplatform.git.prod-branch:main}") String prodBranch,
+            com.agentplatform.gitops.DistributedCacheSyncCoordinator syncCoordinator) {
+        return new GitAgentSyncService(storage, gitopsService, sastAnalyzer, agentsPath, devBranch, prodBranch, syncCoordinator);
+    }
+
+    @Bean
+    public com.agentplatform.security.tokenbroker.TokenBroker tokenBroker() {
+        return new com.agentplatform.security.tokenbroker.TokenBroker();
+    }
+
+    @Bean
+    public com.agentplatform.orchestration.workflow.TemporalClientProvider temporalClientProvider(
+            @Value("${agentplatform.orchestration.temporal-target:localhost:7233}") String temporalTarget,
+            @Value("${agentplatform.worker.endpoints:http://localhost:8000}") String workerEndpoints,
+            com.agentplatform.orchestration.activity.RemoteWorkerClient workerClient,
+            com.agentplatform.llm.LLMProviderService llmService,
+            com.agentplatform.security.tokenbroker.TokenBroker tokenBroker,
+            com.agentplatform.repository.PlatformStorage storage) {
+        String primaryWorker = workerEndpoints.split(",")[0].trim();
+        com.agentplatform.orchestration.activity.PythonWorkerActivityImpl activity =
+                new com.agentplatform.orchestration.activity.PythonWorkerActivityImpl(
+                        workerClient, primaryWorker, llmService, tokenBroker, storage);
+        return com.agentplatform.orchestration.workflow.TemporalClientProvider.create(temporalTarget, activity);
+    }
 }
+
+    
+    
+            
+    
+            
+    
+            
+     
+                    

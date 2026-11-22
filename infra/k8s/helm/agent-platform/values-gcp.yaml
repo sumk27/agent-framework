@@ -1,0 +1,19 @@
+# GCP GKE Specific Overrides (Workload Identity & Google Cloud Ingress)
+
+cloudProvider: gcp
+
+serviceAccount:
+  annotations:
+    iam.gke.io/gcp-service-account: "agent-platform-sa@my-gcp-project.iam.gserviceaccount.com"
+
+ingress:
+  className: "gce"
+  annotations:
+    kubernetes.io/ingress.class: "gce"
+    kubernetes.io/ingress.global-static-ip-name: "agent-platform-ip"
+
+controlPlane:
+  env:
+    springProfilesActive: cluster,gcp
+    redisUri: "redis://10.0.1.5:6379"
+    kafkaBootstrapServers: "10.0.2.10:9092"

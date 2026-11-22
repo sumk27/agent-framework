@@ -1,0 +1,12 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: ModelClassSpec
+metadata:
+  name: reasoning-heavy
+  version: "1.0.0"
+  description: "Deep reasoning and analytical model class for complex tasks"
+spec:
+  provider: anthropic
+  modelName: claude-3-7-sonnet
+  temperature: 0.2
+  topP: 1.0
+  maxTokens: 4096

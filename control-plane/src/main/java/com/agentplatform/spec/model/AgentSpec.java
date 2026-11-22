@@ -19,6 +19,14 @@ public record AgentSpec(
     @NotNull
     @Valid
     MetadataDef metadata,
+
+    @JsonProperty("instructions")
+    @org.jspecify.annotations.Nullable
+    String instructions,
+
+    @JsonProperty("inputSchema")
+    @org.jspecify.annotations.Nullable
+    Map<String, Object> inputSchema,
     
     @Valid
     RBACConfig rbac,
@@ -44,11 +52,33 @@ public record AgentSpec(
     TelemetryConfig telemetry,
 
     @Valid
-    HooksConfig hooks
+    HooksConfig hooks,
+
+    @Valid
+    ScheduleConfig schedule
 ) {
+    public AgentSpec(
+        String apiVersion,
+        String kind,
+        MetadataDef metadata,
+        RBACConfig rbac,
+        Map<String, ModelClassDef> modelClasses,
+        List<StepDef> steps,
+        CacheConfig caching,
+        CompactionConfig compaction,
+        ToolCollectionDef tools,
+        VerificationConfig verification,
+        TelemetryConfig telemetry,
+        HooksConfig hooks,
+        ScheduleConfig schedule
+    ) {
+        this(apiVersion, kind, metadata, null, null, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule);
+    }
+
     public AgentSpec {
         apiVersion = (apiVersion == null || apiVersion.isBlank()) ? "agentplatform.io/v1alpha1" : apiVersion;
         kind = (kind == null || kind.isBlank()) ? "AgentSpec" : kind;
+        inputSchema = inputSchema == null ? null : Map.copyOf(inputSchema);
         rbac = rbac == null ? RBACConfig.defaultOpen() : rbac;
         modelClasses = modelClasses == null ? Map.of() : Map.copyOf(modelClasses);
         steps = steps == null ? List.of() : List.copyOf(steps);
@@ -58,5 +88,6 @@ public record AgentSpec(
         verification = verification == null ? VerificationConfig.empty() : verification;
         telemetry = telemetry == null ? TelemetryConfig.defaultEnabled() : telemetry;
         hooks = hooks == null ? HooksConfig.empty() : hooks;
+        schedule = schedule == null ? ScheduleConfig.empty() : schedule;
     }
 }

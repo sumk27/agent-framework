@@ -1,0 +1,24 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: ToolSpec
+metadata:
+  name: process_refund
+  version: "1.0.0"
+  description: "Initiates financial refund for customer order. Requires Human-in-the-Loop approval."
+spec:
+  type: local
+  entrypoint: "tools/refund.py:process_refund"
+  healthCheckEntrypoint: "tools/refund.py:health_check"
+  requireApproval: true
+  inputSchema:
+    type: object
+    properties:
+      order_id:
+        type: string
+        description: "Unique order reference"
+      amount:
+        type: number
+        description: "Amount to refund in EUR"
+      reason:
+        type: string
+        description: "Customer or agent reason for refund"
+    required: ["order_id", "amount"]

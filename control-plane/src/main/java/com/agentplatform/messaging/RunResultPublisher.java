@@ -17,6 +17,14 @@ public interface RunResultPublisher extends AutoCloseable {
      */
     CompletableFuture<Void> publishRunResult(ExecutionEventRecord event);
 
+    /**
+     * Publishes an immutable agent specification version snapshot onto Kafka.
+     *
+     * @param snapshot the snapshot record to publish
+     * @return a CompletableFuture indicating completion
+     */
+    CompletableFuture<Void> publishAgentSnapshot(AgentSnapshotRecord snapshot);
+
     @Override
     default void close() {
         // Default no-op

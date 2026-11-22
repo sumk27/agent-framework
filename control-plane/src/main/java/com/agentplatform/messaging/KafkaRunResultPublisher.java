@@ -56,6 +56,32 @@ public class KafkaRunResultPublisher implements RunResultPublisher {
     }
 
     @Override
+    public CompletableFuture<Void> publishAgentSnapshot(AgentSnapshotRecord snapshot) {
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        try {
+            String jsonPayload = objectMapper.writeValueAsString(snapshot);
+            String partitionKey = snapshot.tenantId() + "#" + snapshot.agentName();
+            String snapshotTopic = topic.endsWith("-snapshots") ? topic : topic + "-snapshots";
+
+            ProducerRecord<String, String> record = new ProducerRecord<>(snapshotTopic, partitionKey, jsonPayload);
+
+            producer.send(record, (RecordMetadata metadata, Exception exception) -> {
+                if (exception != null) {
+                    log.warn("Failed to publish agent snapshot to Kafka topic {}: {}", snapshotTopic, exception.getMessage(), exception);
+                    future.complete(null);
+                } else {
+                    log.debug("Published agent snapshot to Kafka [{}] offset: {}", snapshotTopic, metadata.offset());
+                    future.complete(null);
+                }
+            });
+        } catch (Exception e) {
+            log.warn("Serialization failed for agent snapshot {}: {}", snapshot.snapshotId(), e.getMessage(), e);
+            future.complete(null);
+        }
+        return future;
+    }
+
+    @Override
     public void close() {
         try {
             producer.close();

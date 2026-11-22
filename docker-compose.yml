@@ -58,6 +58,65 @@ services:
     networks:
       - agent-cluster-net
 
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    container_name: agent-clickhouse
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - agent-cluster-net
+
+  # =========================================================================
+  # Temporal Orchestration Engine (Durable Workflows, HITL & ReAct Loops)
+  # =========================================================================
+
+  temporal:
+    image: temporalio/auto-setup:1.24.2
+    container_name: agent-temporal
+    ports:
+      - "7233:7233"
+    environment:
+      - DB=sqlite
+    networks:
+      - agent-cluster-net
+
+  temporal-ui:
+    image: temporalio/ui:2.30.0
+    container_name: agent-temporal-ui
+    ports:
+      - "8233:8080"
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TEMPORAL_CORS_ORIGINS=http://localhost:8233
+    depends_on:
+      - temporal
+    networks:
+      - agent-cluster-net
+
+  # =========================================================================
+  # Vector Database for Knowledge Bases & Hybrid RAG (Qdrant)
+  # =========================================================================
+
+  qdrant:
+    image: qdrant/qdrant:v1.11.0
+    container_name: agent-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    networks:
+      - agent-cluster-net
+
   # =========================================================================
   # Distributed Python Execution Worker Fleet
   # =========================================================================
@@ -115,6 +174,9 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       DYNAMODB_ENDPOINT: http://dynamodb-local:8000
       WORKER_ENDPOINTS: http://python-worker-1:8000,http://python-worker-2:8000
+      TEMPORAL_TARGET: temporal:7233
+      CLICKHOUSE_ENDPOINT: http://clickhouse:8123
+      QDRANT_URL: http://qdrant:6333
     ports:
       - "8081:8080"
     depends_on:
@@ -142,6 +204,9 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       DYNAMODB_ENDPOINT: http://dynamodb-local:8000
       WORKER_ENDPOINTS: http://python-worker-1:8000,http://python-worker-2:8000
+      TEMPORAL_TARGET: temporal:7233
+      CLICKHOUSE_ENDPOINT: http://clickhouse:8123
+      QDRANT_URL: http://qdrant:6333
     ports:
       - "8082:8080"
     depends_on:

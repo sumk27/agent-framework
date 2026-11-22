@@ -19,6 +19,10 @@ if [ -f "python-worker/pyproject.toml" ] || [ -f "python-worker/tests" ]; then
   (cd python-worker && uv run pytest -q) || PASSED=false
 fi
 
+# 3. Run Stream & Event Pipeline Verification
+echo "==> Running Stream & Event Pipeline Verification..."
+python3 .agents/scripts/verify_streams.py --mode test || PASSED=false
+
 if [ "$PASSED" = true ]; then
   echo "All tests passed successfully!"
   exit 0

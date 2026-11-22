@@ -1,5 +1,6 @@
 package com.agentplatform.lifecycle;
 
+import com.agentplatform.catalog.ToolCatalogService;
 import com.agentplatform.security.store.CredentialRecord;
 import com.agentplatform.security.store.SecurityCredentialStore;
 import com.agentplatform.spec.model.AgentSpec;
@@ -52,15 +53,26 @@ public class PreDeploymentHealthValidator {
     private final @Nullable SecurityCredentialStore securityStore;
     private final MCPProbe mcpProbe;
     private final LocalToolProbe localToolProbe;
+    private final @Nullable ToolCatalogService catalogService;
 
     public PreDeploymentHealthValidator(
         @Nullable SecurityCredentialStore securityStore,
         MCPProbe mcpProbe,
         LocalToolProbe localToolProbe
     ) {
+        this(securityStore, mcpProbe, localToolProbe, null);
+    }
+
+    public PreDeploymentHealthValidator(
+        @Nullable SecurityCredentialStore securityStore,
+        MCPProbe mcpProbe,
+        LocalToolProbe localToolProbe,
+        @Nullable ToolCatalogService catalogService
+    ) {
         this.securityStore = securityStore;
         this.mcpProbe = mcpProbe;
         this.localToolProbe = localToolProbe;
+        this.catalogService = catalogService;
     }
 
     /**
@@ -126,6 +138,24 @@ public class PreDeploymentHealthValidator {
                 } catch (Exception e) {
                     log.warn("Local tool '{}' health probe threw exception: {}", tool.name(), e.getMessage(), e);
                     results.add(new ToolHealthCheckResult(tool.name(), "LOCAL_TOOL", false, 500, null, e.getMessage()));
+                }
+            }
+        }
+
+        // 3. Probe Tools referenced from the Central Catalog
+        if (catalogService != null && !spec.tools().catalog().isEmpty()) {
+            for (String ref : spec.tools().catalog()) {
+                Optional<LocalToolDef> resolvedLocal = catalogService.resolveLocalTool(tenantId, ref);
+                if (resolvedLocal.isPresent()) {
+                    LocalToolDef tool = resolvedLocal.get();
+                    if (tool.healthCheckEntrypoint() != null && !tool.healthCheckEntrypoint().isBlank()) {
+                        try {
+                            ToolHealthCheckResult res = localToolProbe.probe(tool);
+                            results.add(res);
+                        } catch (Exception e) {
+                            results.add(new ToolHealthCheckResult(tool.name(), "CATALOG_TOOL", false, 500, null, e.getMessage()));
+                        }
+                    }
                 }
             }
         }

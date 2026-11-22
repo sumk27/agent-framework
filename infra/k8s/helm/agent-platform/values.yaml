@@ -1,0 +1,91 @@
+# Default Values for Agent Platform (Cloud-Agnostic)
+
+cloudProvider: generic # "aws", "gcp", "azure", or "generic"
+
+global:
+  environment: prod
+  domain: agentplatform.example.com
+
+controlPlane:
+  replicaCount: 2
+  image:
+    repository: agent-platform-control-plane
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 8080
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1024Mi
+    limits:
+      cpu: 2000m
+      memory: 2048Mi
+  env:
+    springProfilesActive: cluster
+    temporalTarget: "temporal:7233"
+    redisUri: "redis://redis:6379"
+    kafkaBootstrapServers: "kafka:9092"
+    qdrantUrl: "http://qdrant:6333"
+    clickhouseUrl: "http://clickhouse:8123"
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+
+pythonWorker:
+  replicaCount: 3
+  image:
+    repository: agent-platform-worker
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 8000
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: 2000m
+      memory: 2048Mi
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 25
+    targetCPUUtilizationPercentage: 65
+
+webUi:
+  replicaCount: 2
+  image:
+    repository: agent-platform-web-ui
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 80
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations: {}
+  tls: []
+
+networkPolicy:
+  enabled: true
+  blockCloudMetadata: true
+
+serviceAccount:
+  create: true
+  name: "agent-platform-sa"
+  annotations: {}

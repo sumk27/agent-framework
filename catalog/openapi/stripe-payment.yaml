@@ -1,0 +1,66 @@
+openapi: 3.0.3
+info:
+  title: Stripe Payment & Billing API
+  description: Simplified Stripe API for payments, charges, subscriptions, and refunds
+  version: 1.0.0
+servers:
+  - url: https://api.stripe.com
+paths:
+  /v1/charges/{charge_id}:
+    get:
+      operationId: get_charge
+      summary: Retrieve a charge by ID
+      description: Retrieves the details of a charge that has previously been created.
+      parameters:
+        - name: charge_id
+          in: path
+          required: true
+          description: The identifier of the charge to be retrieved.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response
+  /v1/refunds:
+    post:
+      operationId: create_refund
+      summary: Create a refund
+      description: Initiates a financial refund for an existing settled charge.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - charge
+                - amount
+              properties:
+                charge:
+                  type: string
+                  description: The ID of the charge to refund.
+                amount:
+                  type: integer
+                  description: Amount in cents to refund.
+                reason:
+                  type: string
+                  enum: [duplicate, fraudulent, requested_by_customer]
+                  description: Reason for the refund.
+      responses:
+        '200':
+          description: Refund created successfully
+  /v1/subscriptions/{subscription_id}:
+    delete:
+      operationId: cancel_subscription
+      summary: Cancel a customer subscription
+      description: Cancels an active recurring customer billing subscription.
+      parameters:
+        - name: subscription_id
+          in: path
+          required: true
+          description: ID of subscription to cancel
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Subscription cancelled

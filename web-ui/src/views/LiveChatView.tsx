@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import { ApiClient } from '../api/client';
 import { useToast } from '../components/Toast';
+import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
+import { cn } from '../lib/utils';
 
 interface LiveChatViewProps {
   agentName: string;
@@ -211,9 +214,9 @@ export const LiveChatView: React.FC<LiveChatViewProps> = ({ agentName }) => {
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-bold text-white font-mono">{agentName}</h3>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              <Badge variant="success" size="xs">
                 In-Flight Session Pinning
-              </span>
+              </Badge>
             </div>
             <div className="flex items-center gap-2 mt-0.5">
               <span className="text-[11px] font-mono text-slate-400">Session: {sessionId}</span>
@@ -232,18 +235,20 @@ export const LiveChatView: React.FC<LiveChatViewProps> = ({ agentName }) => {
           <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
             <button
               onClick={() => setStreamingMode(true)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition ${
+              className={cn(
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition',
                 streamingMode ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
-              }`}
+              )}
             >
               <Radio className="w-3.5 h-3.5" />
               SSE Stream
             </button>
             <button
               onClick={() => setStreamingMode(false)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition ${
+              className={cn(
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition',
                 !streamingMode ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
-              }`}
+              )}
             >
               <Zap className="w-3.5 h-3.5" />
               Chat Completions
@@ -252,7 +257,7 @@ export const LiveChatView: React.FC<LiveChatViewProps> = ({ agentName }) => {
 
           <button
             onClick={handleClearChat}
-            className="p-2 text-slate-400 hover:text-red-400 hover:bg-slate-800 rounded-xl border border-slate-800/80 transition"
+            className="p-2 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-xl border border-slate-800/80 transition"
             title="Clear Chat History"
           >
             <Trash2 className="w-4 h-4" />
@@ -265,26 +270,29 @@ export const LiveChatView: React.FC<LiveChatViewProps> = ({ agentName }) => {
         {messages.map((msg) => (
           <div
             key={msg.id}
-            className={`flex items-start gap-3 max-w-3xl group ${
+            className={cn(
+              'flex items-start gap-3 max-w-3xl group',
               msg.role === 'user' ? 'ml-auto flex-row-reverse' : 'mr-auto'
-            }`}
+            )}
           >
             <div
-              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-sm ${
+              className={cn(
+                'w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-sm',
                 msg.role === 'user'
                   ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30'
                   : 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30'
-              }`}
+              )}
             >
               {msg.role === 'user' ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
             </div>
 
             <div
-              className={`rounded-2xl px-4 py-3 text-sm shadow-md relative ${
+              className={cn(
+                'rounded-2xl px-4 py-3 text-sm shadow-md relative',
                 msg.role === 'user'
                   ? 'bg-blue-600 text-white rounded-tr-none'
                   : 'bg-slate-950 border border-slate-800/80 text-slate-100 rounded-tl-none'
-              }`}
+              )}
             >
               <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
 
@@ -355,16 +363,17 @@ export const LiveChatView: React.FC<LiveChatViewProps> = ({ agentName }) => {
             onChange={(e) => setInputPrompt(e.target.value)}
             disabled={isSending}
             placeholder={`Ask ${agentName}... (e.g. 'Calculate VAT for €150 in DE')`}
-            className="flex-1 bg-slate-900 border border-slate-800 focus:border-emerald-500/50 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none"
+            className="flex-1 bg-slate-900 border border-slate-800 focus:border-emerald-500/50 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus-visible:ring-2 focus-visible:ring-emerald-500/50"
           />
-          <button
+          <Button
+            variant="primary"
+            size="md"
             type="submit"
             disabled={!inputPrompt.trim() || isSending}
-            className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold rounded-xl text-xs transition flex items-center gap-2 shadow-lg shadow-emerald-950/30"
+            icon={<Send className="w-3.5 h-3.5" />}
           >
-            <Send className="w-3.5 h-3.5" />
             Send
-          </button>
+          </Button>
         </form>
       </div>
     </div>

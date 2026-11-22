@@ -1,16 +1,15 @@
-# Stage 1: Build JAR
-FROM eclipse-temurin:25-jdk AS builder
-WORKDIR /workspace
+# Multi-stage build for Control Plane (Java 25)
+FROM eclipse-temurin:25-jdk-noble AS builder
+WORKDIR /build
 
-# Install Maven
-RUN apt-get update && apt-get install -y --no-install-recommends maven curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends maven && rm -rf /var/lib/apt/lists/*
 
-COPY pom.xml .
+COPY pom.xml ./
 COPY src ./src
-RUN mvn clean package -DskipTests -B
+RUN mvn clean package -DskipTests
 
-# Stage 2: Minimal Production Runtime
-FROM eclipse-temurin:25-jre
+# Production Runtime
+FROM eclipse-temurin:25-jre-noble
 WORKDIR /app
 
 # Install curl for container health checks
@@ -20,7 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf 
 RUN addgroup --system --gid 1001 appgroup && \
     adduser --system --uid 1001 --gid 1001 appuser
 
-COPY --from=builder /workspace/target/control-plane-0.1.0-SNAPSHOT.jar app.jar
+COPY --from=builder /build/target/control-plane-0.1.0-SNAPSHOT.jar app.jar
 RUN chown -R appuser:appgroup /app
 
 USER appuser

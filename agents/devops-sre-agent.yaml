@@ -1,0 +1,46 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: devops-sre-agent
+  version: "1.0.0"
+  environment: prod
+  author: "sre-core@company.com"
+  description: "Autonomous Kubernetes Cluster Health & Multi-Cloud Observability SRE Agent"
+  tags: ["sre", "kubernetes", "cloud", "prometheus"]
+
+rbac:
+  ownerGroup: "platform-admin"
+  allowedGroups: ["platform-admin", "superusers"]
+  allowedUsers: ["admin@company.com"]
+  requireApprovalToDeploy: true
+
+modelClasses:
+  DIAGNOSTIC_REASONER:
+    provider: openai
+    modelName: gpt-4o
+    temperature: 0.1
+
+steps:
+  - id: diagnose_cluster
+    modelClass: DIAGNOSTIC_REASONER
+    tools: ["k8s_cluster_mcp", "check_pod_restart_loop"]
+
+tools:
+  local:
+    - name: check_pod_restart_loop
+      inlineCode: |
+        def analyze_crashloop(pod_name: str, restarts: int) -> dict:
+            is_critical = restarts > 5
+            return {"pod": pod_name, "critical": is_critical, "action": "Trigger SRE PagerDuty" if is_critical else "Monitor"}
+      description: "Detects OOMKilled and CrashLoopBackOff container thresholds"
+
+  mcp:
+    - name: k8s_cluster_mcp
+      scope: group
+      transport: sse
+      url: "https://k8s-mcp.infra.internal/sse"
+      requiredScopes: ["cluster:view", "pods:read"]
+
+telemetry:
+  enabled: true
+  exporters: ["otel", "prometheus"]

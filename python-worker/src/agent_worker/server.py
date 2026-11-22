@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 from agent_worker.tool_loader import ToolLoader
 from agent_worker.sandbox import ToolSandbox
 from agent_worker.mcp_client import MCPClient, AuthChallengeException
+from agent_worker.hooks import WorkerHookMiddleware, HookAction
+from agent_worker.langgraph_runner import execute_graph_spec, GraphRunResult
 
 
 app = FastAPI(
@@ -27,12 +29,20 @@ class ToolExecuteRequest(BaseModel):
     arguments: Dict[str, Any] = Field(default_factory=dict)
     timeout_seconds: int = 30
     base_dir: str = "."
+    hooks: Optional[Dict[str, Any]] = None
 
 
 class ToolHealthRequest(BaseModel):
     name: str
     health_check_entrypoint: str
     base_dir: str = "."
+
+
+class ToolTestRequest(BaseModel):
+    name: str = "custom_tool"
+    inline_code: str
+    test_code: str
+    timeout_seconds: int = 15
 
 
 class MCPHealthRequest(BaseModel):
@@ -57,6 +67,15 @@ class MCPInvokeRequest(BaseModel):
     required_scopes: Optional[List[str]] = None
 
 
+class GraphRunRequest(BaseModel):
+    nodes: Dict[str, str] = Field(description="Map of node names to Python function definitions")
+    edges: List[Dict[str, str]] = Field(default_factory=list, description="List of direct edges with 'from' and 'to'")
+    conditional_edges: List[Dict[str, Any]] = Field(default_factory=list, description="Conditional routing edges")
+    entry_point: str = Field(description="Initial starting node")
+    initial_state: Dict[str, Any] = Field(default_factory=dict, description="Initial state dictionary")
+    max_steps: int = Field(default=25, description="Maximum iterations before cycle abort")
+
+
 @app.get("/health")
 async def health():
     """Cluster liveness and readiness probe for Docker / Kubernetes."""
@@ -67,6 +86,18 @@ async def health():
 async def execute_tool(req: ToolExecuteRequest):
     """Executes a local Python tool in an isolated sandbox with timeout and error containment."""
     try:
+        # PreTool Hook Interception
+        pre_tool_res = WorkerHookMiddleware.evaluate_pre_tool(req.name, req.arguments, req.hooks)
+        if pre_tool_res.action == HookAction.DENY:
+            return {
+                "success": False,
+                "output": None,
+                "error": f"PreTool hook denied execution: {pre_tool_res.reason}",
+                "durationMs": 0,
+                "hookAction": "DENIED",
+            }
+        effective_args = pre_tool_res.arguments
+
         if req.entrypoint:
             tool = ToolLoader.load_from_entrypoint(req.name, req.entrypoint, base_dir=req.base_dir)
         elif req.inline_code:
@@ -74,8 +105,34 @@ async def execute_tool(req: ToolExecuteRequest):
         else:
             raise HTTPException(status_code=400, detail="Either entrypoint or inline_code must be provided")
 
-        result = await ToolSandbox.execute(tool, req.arguments, timeout_seconds=req.timeout_seconds)
-        return result.to_dict()
+        result = await ToolSandbox.execute(tool, effective_args, timeout_seconds=req.timeout_seconds)
+
+        # PostTool Hook Interception (Secret Scrubbing & Content Bounds)
+        post_tool_res = WorkerHookMiddleware.evaluate_post_tool(req.name, result.output, req.hooks)
+        resp = result.to_dict()
+
+        # Head/Tail Output Virtualization (prevents oversized outputs from bloating LLM context)
+        raw_output = post_tool_res.output
+        if isinstance(raw_output, str) and len(raw_output) > 4096:
+            lines = raw_output.splitlines()
+            if len(lines) > 40:
+                head = "\n".join(lines[:25])
+                tail = "\n".join(lines[-15:])
+                omitted = len(lines) - 40
+                resp["output"] = f"{head}\n\n... [TOOL OUTPUT TRUNCATED: {omitted} lines omitted to preserve context headroom] ...\n\n{tail}"
+                resp["truncated"] = True
+                resp["totalLines"] = len(lines)
+            else:
+                resp["output"] = raw_output
+                resp["truncated"] = False
+        else:
+            resp["output"] = raw_output
+            resp["truncated"] = False
+
+        if post_tool_res.redacted_count > 0:
+            resp["redactedSecretsCount"] = post_tool_res.redacted_count
+            resp["redactedTypes"] = post_tool_res.redacted_types
+        return resp
     except Exception as e:
         return {
             "success": False,
@@ -108,6 +165,17 @@ async def check_tool_health(req: ToolHealthRequest):
             "details": None,
             "error": str(e),
         }
+
+
+@app.post("/v1/tools/test")
+async def test_tool(req: ToolTestRequest):
+    """Executes a strict pytest suite against candidate tool code in a sandbox."""
+    res = await ToolSandbox.run_tests(
+        tool_code=req.inline_code,
+        test_code=req.test_code,
+        timeout_seconds=req.timeout_seconds,
+    )
+    return res.to_dict()
 
 
 @app.post("/v1/mcp/health")
@@ -153,3 +221,27 @@ async def invoke_mcp(req: MCPInvokeRequest):
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/v1/graph/run")
+async def run_state_graph(req: GraphRunRequest):
+    """Executes a LangGraph-compatible state graph with conditional edges and full trace instrumentation."""
+    try:
+        spec = {
+            "nodes": req.nodes,
+            "edges": req.edges,
+            "conditional_edges": req.conditional_edges,
+            "entry_point": req.entry_point,
+        }
+        res = execute_graph_spec(spec, req.initial_state, max_steps=req.max_steps)
+        return res.model_dump()
+    except Exception as e:
+        return {
+            "success": False,
+            "final_state": req.initial_state,
+            "execution_path": [],
+            "step_count": 0,
+            "duration_ms": 0.0,
+            "history": [],
+            "error": str(e),
+        }

@@ -1,0 +1,24 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: ToolSpec
+metadata:
+  name: calculate_vat
+  version: "1.0.0"
+  description: "Calculates European VAT based on country code"
+spec:
+  type: local
+  entrypoint: "tools/refund.py:calculate_vat"
+  healthCheckEntrypoint: "tools/refund.py:health_check"
+  requireApproval: false
+  inputSchema:
+    type: object
+    properties:
+      amount:
+        type: number
+        description: "Transaction amount in EUR"
+      country:
+        type: string
+        description: "ISO 2-letter country code (default DE)"
+    required: ["amount"]
+  outputSchema:
+    type: number
+    description: "Calculated VAT tax amount"

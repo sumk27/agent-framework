@@ -1,0 +1,12 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: ModelClassSpec
+metadata:
+  name: fast-cheap
+  version: "1.0.0"
+  description: "Low-latency high-throughput model class for triage and lightweight tasks"
+spec:
+  provider: openai
+  modelName: gpt-4o-mini
+  temperature: 0.1
+  topP: 1.0
+  maxTokens: 2048

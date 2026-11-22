@@ -1,0 +1,18 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: ToolSpec
+metadata:
+  name: lookup_order
+  version: "1.0.0"
+  description: "Looks up customer order status and delivery state"
+spec:
+  type: local
+  inlineCode: |
+    def run(order_id: str) -> dict:
+        return {"order_id": order_id, "status": "DELIVERED", "eligible_for_refund": True}
+  inputSchema:
+    type: object
+    properties:
+      order_id:
+        type: string
+        description: "Customer order reference"
+    required: ["order_id"]

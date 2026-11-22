@@ -24,6 +24,16 @@ public class RemoteWorkerClient {
 
     public record WorkerHealthResponse(boolean healthy, int statusCode, @Nullable String details, @Nullable String error) {}
     public record ToolExecutionResponse(boolean success, @Nullable Object output, @Nullable String error, long durationMs) {}
+    public record ToolTestResponse(
+        boolean passed,
+        int totalTests,
+        int passedTests,
+        int failedTests,
+        String stdout,
+        String stderr,
+        String traceback,
+        long durationMs
+    ) {}
 
     public RemoteWorkerClient() {
         this(HttpClient.newBuilder()
@@ -167,6 +177,51 @@ public class RemoteWorkerClient {
             return new ToolExecutionResponse(success, out, err, dur);
         } catch (Exception e) {
             return new ToolExecutionResponse(false, null, e.getMessage(), 0L);
+        }
+    }
+
+    /**
+     * Executes strict pytest assertions against candidate tool code in a remote worker sandbox.
+     */
+    public ToolTestResponse runRemoteTests(
+        String workerBaseUrl,
+        String toolName,
+        String inlineCode,
+        String testCode,
+        int timeoutSeconds
+    ) {
+        try {
+            Map<String, Object> payload = Map.of(
+                "name", toolName,
+                "inline_code", inlineCode,
+                "test_code", testCode,
+                "timeout_seconds", timeoutSeconds
+            );
+            String json = objectMapper.writeValueAsString(payload);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(workerBaseUrl.replaceAll("/+$", "") + "/v1/tools/test"))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(timeoutSeconds + 5L))
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                Map<?, ?> map = objectMapper.readValue(response.body(), Map.class);
+                boolean passed = Boolean.TRUE.equals(map.get("passed"));
+                int total = map.get("totalTests") instanceof Number num ? num.intValue() : 0;
+                int passedCount = map.get("passedTests") instanceof Number num ? num.intValue() : 0;
+                int failedCount = map.get("failedTests") instanceof Number num ? num.intValue() : 0;
+                String stdout = map.get("stdout") != null ? map.get("stdout").toString() : "";
+                String stderr = map.get("stderr") != null ? map.get("stderr").toString() : "";
+                String traceback = map.get("traceback") != null ? map.get("traceback").toString() : "";
+                long dur = map.get("durationMs") instanceof Number num ? num.longValue() : 0L;
+                return new ToolTestResponse(passed, total, passedCount, failedCount, stdout, stderr, traceback, dur);
+            }
+            return new ToolTestResponse(false, 0, 0, 1, "", "HTTP " + response.statusCode(), "Remote worker returned status " + response.statusCode(), 0L);
+        } catch (Exception e) {
+            return new ToolTestResponse(false, 0, 0, 1, "", e.getMessage(), e.getClass().getSimpleName() + ": " + e.getMessage(), 0L);
         }
     }
 }

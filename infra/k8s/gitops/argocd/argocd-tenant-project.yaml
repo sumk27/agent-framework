@@ -1,0 +1,34 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: tenant-fintech-project
+  namespace: argocd
+spec:
+  description: "Isolated ArgoCD Project for Fintech Tenant"
+  sourceRepos:
+    - "https://github.com/acme-corp/fintech-agents.git"
+  destinations:
+    - namespace: "agent-fintech"
+      server: "https://kubernetes.default.svc"
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: tenant-healthcare-project
+  namespace: argocd
+spec:
+  description: "Isolated ArgoCD Project for Healthcare Tenant"
+  sourceRepos:
+    - "https://github.com/acme-corp/healthcare-agents.git"
+  destinations:
+    - namespace: "agent-healthcare"
+      server: "https://kubernetes.default.svc"
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"

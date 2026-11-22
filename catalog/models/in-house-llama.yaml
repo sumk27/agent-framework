@@ -1,0 +1,13 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: ModelClassSpec
+metadata:
+  name: in-house-llama
+  version: "1.0.0"
+  description: "Self-hosted private vLLM endpoint on internal GPU cluster"
+spec:
+  provider: ollama
+  modelName: llama3.3:70b-instruct
+  baseUrl: "http://vllm-cluster.internal:8000/v1"
+  temperature: 0.1
+  topP: 1.0
+  maxTokens: 4096

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import {
   Activity,
   Server,
@@ -8,27 +8,13 @@ import {
   RefreshCw,
   AlertCircle,
 } from 'lucide-react';
-import { ApiClient } from '../api/client';
+import { useClusterHealth } from '../hooks/useClusterHealth';
+import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
 
 export const ClusterView: React.FC = () => {
-  const [clusterHealth, setClusterHealth] = useState<'UP' | 'DOWN' | 'CHECKING'>('CHECKING');
-  const [lastCheck, setLastCheck] = useState<string>('');
-
-  const refreshHealth = async () => {
-    try {
-      const res = await ApiClient.checkClusterHealth();
-      setClusterHealth(res.status === 'UP' ? 'UP' : 'DOWN');
-    } catch {
-      setClusterHealth('DOWN');
-    }
-    setLastCheck(new Date().toLocaleTimeString());
-  };
-
-  useEffect(() => {
-    refreshHealth();
-    const interval = setInterval(refreshHealth, 10000);
-    return () => clearInterval(interval);
-  }, []);
+  const { status: clusterHealth, lastChecked, refresh } = useClusterHealth({ intervalMs: 10000 });
 
   const clusterNodes = [
     {
@@ -100,54 +86,57 @@ export const ClusterView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Top Header */}
-      <div className="bg-slate-900 border border-slate-800 p-5 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <Card className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5">
         <div>
           <h2 className="text-xl font-bold text-white flex items-center gap-2">
             <Activity className="w-5 h-5 text-emerald-400" />
             Cluster Topology & Observability
           </h2>
-          <p className="text-sm text-slate-400 mt-1">
+          <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
             Real-time status of distributed Control Plane nodes, Python tool execution workers, and distributed storage infrastructure.
           </p>
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono">
-            {clusterHealth === 'UP' ? (
-              <span className="flex items-center gap-1 text-emerald-400">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Healthy
-              </span>
-            ) : clusterHealth === 'CHECKING' ? (
-              <span className="flex items-center gap-1 text-amber-400">
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Checking...
-              </span>
-            ) : (
-              <span className="flex items-center gap-1 text-red-400">
-                <AlertCircle className="w-3.5 h-3.5" /> Degraded
-              </span>
-            )}
-          </div>
-          <span className="text-xs text-slate-500 font-mono">Last check: {lastCheck || 'just now'}</span>
-          <button
-            onClick={refreshHealth}
-            className="flex items-center gap-2 px-3 py-1.5 bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-lg text-xs text-slate-300 font-mono transition"
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
-            Refresh
-          </button>
-        </div>
-      </div>
+          {clusterHealth === 'UP' ? (
+            <Badge variant="success" size="sm" dot pulse>
+              Healthy
+            </Badge>
+          ) : clusterHealth === 'CHECKING' ? (
+            <Badge variant="warning" size="sm" icon={<RefreshCw className="w-3.5 h-3.5 animate-spin" />}>
+              Checking...
+            </Badge>
+          ) : (
+            <Badge variant="error" size="sm" icon={<AlertCircle className="w-3.5 h-3.5" />}>
+              Degraded
+            </Badge>
+          )}
 
-      {/* Infrastructure Management Web UIs - Prominent Section */}
-      <div className="bg-gradient-to-r from-slate-900 to-slate-900/90 border border-slate-800 p-5 rounded-xl space-y-4">
+          <span className="text-xs text-slate-500 font-mono">
+            {lastChecked ? `Checked ${lastChecked}` : 'Just now'}
+          </span>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<RefreshCw className="w-3.5 h-3.5 text-emerald-400" />}
+            onClick={() => refresh()}
+          >
+            Refresh
+          </Button>
+        </div>
+      </Card>
+
+      {/* Infrastructure Management Web UIs */}
+      <div className="bg-gradient-to-r from-slate-900 to-slate-900/90 border border-slate-800 p-5 rounded-2xl space-y-4 shadow-sm">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <HardDrive className="w-5 h-5 text-emerald-400" />
             <h3 className="font-bold text-white text-base">Infrastructure Management Web Dashboards</h3>
           </div>
-          <span className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded font-mono">
+          <Badge variant="success" size="xs">
             3 Active Services
-          </span>
+          </Badge>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -163,9 +152,9 @@ export const ClusterView: React.FC = () => {
                 Redis Commander
                 <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 transition" />
               </span>
-              <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
+              <Badge variant="success" size="xs">
                 :8085
-              </span>
+              </Badge>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
               Explore session lease keys, TTL expirations, and distributed singleflight mutex locks in real time.
@@ -184,9 +173,9 @@ export const ClusterView: React.FC = () => {
                 Kafka UI
                 <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 transition" />
               </span>
-              <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
+              <Badge variant="success" size="xs">
                 :8086
-              </span>
+              </Badge>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
               Monitor brokers, partitions, consumer groups, and <code className="text-emerald-300">agent-run-results-v1</code> message events.
@@ -205,9 +194,9 @@ export const ClusterView: React.FC = () => {
                 DynamoDB Admin
                 <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 transition" />
               </span>
-              <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
+              <Badge variant="success" size="xs">
                 :8087
-              </span>
+              </Badge>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
               Query Single-Table entities, inspect PK/SK partition layouts, and execute local scans directly.
@@ -225,17 +214,16 @@ export const ClusterView: React.FC = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {clusterNodes.map((node, idx) => (
-            <div
+            <Card
               key={idx}
-              className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5 flex flex-col justify-between"
+              className="space-y-2.5 flex flex-col justify-between"
             >
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[11px] font-mono uppercase text-slate-500">{node.type}</span>
-                  <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-mono font-medium">
-                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                  <Badge variant="success" size="xs" icon={<CheckCircle2 className="w-3 h-3" />}>
                     {node.status}
-                  </span>
+                  </Badge>
                 </div>
                 <h4 className="text-sm font-bold text-white font-mono">{node.name}</h4>
                 <p className="text-xs text-slate-400 mt-0.5">{node.role}</p>
@@ -245,7 +233,7 @@ export const ClusterView: React.FC = () => {
                 <span>{node.tech.split(' ')[0]}</span>
                 <span className="text-slate-300">{node.ports}</span>
               </div>
-            </div>
+            </Card>
           ))}
         </div>
       </div>

@@ -1,0 +1,39 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: security-guard-agent
+  version: "1.5.0"
+  environment: prod
+  author: "infosec@company.com"
+  description: "Enterprise IAM & Secret Exfiltration Prevention Agent"
+  tags: ["security", "iam", "hipaa", "audit"]
+
+rbac:
+  ownerGroup: "security-compliance"
+  allowedGroups: ["security-compliance", "legal", "superusers"]
+  allowedUsers: ["charlie@company.com", "admin@company.com"]
+  requireApprovalToDeploy: true
+
+modelClasses:
+  SECURITY_ANALYZER:
+    provider: openai
+    modelName: gpt-4o
+    temperature: 0.0
+
+steps:
+  - id: audit_access
+    modelClass: SECURITY_ANALYZER
+    tools: ["evaluate_iam_policy"]
+
+tools:
+  local:
+    - name: evaluate_iam_policy
+      inlineCode: |
+        def verify_least_privilege(role_arn: str, action: str) -> dict:
+            denied = "AdministratorAccess" in role_arn and action.startswith("iam:")
+            return {"allowed": not denied, "risk_score": 95 if denied else 10}
+      description: "Evaluates IAM policy actions against least-privilege baseline"
+
+telemetry:
+  enabled: true
+  exporters: ["otel"]

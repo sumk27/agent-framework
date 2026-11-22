@@ -87,10 +87,49 @@ export interface DeploymentsResponse {
   } | null;
 }
 
+export interface TenantGitRepoConfig {
+  tenantId: string;
+  repoId: string;
+  gitUrl: string;
+  defaultBranch: string;
+  targetEnvironment: string;
+  webhookSecret?: string;
+  targetNamespace: string;
+  autoPromoteOnMerge: boolean;
+  specPaths: string[];
+  metadata?: Record<string, string>;
+  devBranch?: string;
+  prodBranch?: string;
+}
+
+export interface GitOpsWebhookResult {
+  success: boolean;
+  tenantId: string;
+  repoId: string;
+  commitSha: string;
+  branch: string;
+  processedAgents: string[];
+  errors: string[];
+  message: string;
+}
+
+export interface GitSyncReport {
+  success: boolean;
+  branch: string;
+  environment?: string;
+  commitSha: string;
+  agentsLoaded: number;
+  agentNames: string[];
+  errors: string[];
+  message: string;
+}
+
 export interface PromoteResponse {
   status: string;
   agentName: string;
   version: string;
+  commitSha?: string;
+  releaseTag?: string;
   deployedAt: string;
 }
 
@@ -117,6 +156,8 @@ export interface ExecuteToolResponse {
   secretsRedacted: boolean;
   auditLogs: string[];
   reason?: string | null;
+  truncated?: boolean;
+  scratchRef?: string | null;
 }
 
 export interface RAGSearchRequest {
@@ -172,3 +213,178 @@ export interface DeltaIngestionReport {
   executionDurationMs: number;
   timestamp: string;
 }
+
+// =========================================================================
+// Model Context Protocol (MCP) Types
+// =========================================================================
+
+export type MCPTransport = 'sse' | 'http' | 'stdio';
+export type MCPScope = 'user' | 'group' | 'tenant';
+
+export interface MCPToolInfo {
+  name: string;
+  description: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+export interface MCPDefinition {
+  name: string;
+  displayName?: string;
+  transport: MCPTransport;
+  url?: string;
+  command?: string;
+  healthCheckPath?: string;
+  requireAuthForHealth?: boolean;
+  authToken?: string;
+  requiredScopes?: string[];
+  scope?: MCPScope;
+  isCustomWorkerMcp?: boolean;
+  tools?: MCPToolInfo[];
+  status?: 'healthy' | 'degraded' | 'offline' | 'untested';
+  latencyMs?: number;
+  lastChecked?: string;
+}
+
+// =========================================================================
+// Python Worker Custom Tools
+// =========================================================================
+
+export interface PythonWorkerToolDef {
+  name: string;
+  type: 'inline' | 'entrypoint';
+  entrypoint?: string;
+  inlineCode?: string;
+  healthCheckEntrypoint?: string;
+  description: string;
+  requireApproval: boolean; // Triggers Human-In-The-Loop gate
+  timeoutSeconds: number;
+  sampleArguments?: string;
+}
+
+export interface WorkerToolExecuteRequest {
+  name: string;
+  entrypoint?: string;
+  inline_code?: string;
+  arguments: Record<string, unknown>;
+  timeout_seconds?: number;
+  base_dir?: string;
+}
+
+export interface WorkerToolExecuteResponse {
+  success: boolean;
+  output: unknown;
+  error?: string | null;
+  durationMs: number;
+}
+
+export interface WorkerToolHealthRequest {
+  name: string;
+  health_check_entrypoint: string;
+  base_dir?: string;
+}
+
+export interface WorkerToolHealthResponse {
+  name: string;
+  type: string;
+  healthy: boolean;
+  statusCode: number;
+  details?: unknown;
+  error?: string | null;
+}
+
+// =========================================================================
+// Multi-Provider AI Model Registry Types
+// =========================================================================
+
+export type ModelProviderId =
+  | 'openai'
+  | 'anthropic'
+  | 'google'
+  | 'ollama'
+  | 'bedrock'
+  | 'azure';
+
+export interface ModelDescriptor {
+  id: string;
+  name: string;
+  contextWindow: number;
+  pricing: string;
+  category: 'fast' | 'reasoning' | 'flagship';
+}
+
+export interface ModelProviderConfig {
+  id: ModelProviderId;
+  name: string;
+  description: string;
+  apiKey?: string;
+  baseUrl?: string;
+  organizationId?: string;
+  region?: string;
+  isConfigured: boolean;
+  status: 'online' | 'unconfigured' | 'error';
+  latencyMs?: number;
+  models: ModelDescriptor[];
+}
+
+export interface AgentModelClassConfig {
+  provider: ModelProviderId;
+  modelName: string;
+  temperature: number;
+  maxTokens?: number;
+  reasoningBudget?: number;
+  topP?: number;
+  fallbackModel?: string;
+}
+
+// =========================================================================
+// Universal Resource Governance & Hierarchical RBAC Types
+// =========================================================================
+
+export interface ResourceArnDto {
+  partition: string;
+  tenantId: string;
+  service: string;
+  resourceType: string;
+  resourcePath: string;
+}
+
+export interface ResourceAclDto {
+  primaryOwner: string;
+  ownerGroup?: string | null;
+  groupRules: Array<{ groupPath: string; allowedActions: string[]; role: string }>;
+  userRules: Array<{ userId: string; allowedActions: string[]; role: string }>;
+  inheritParentAcl: boolean;
+  explicitDenyActions: string[];
+}
+
+export interface ResourceObjectDto {
+  arn: ResourceArnDto | string;
+  type: string;
+  name: string;
+  parentArn?: ResourceArnDto | string | null;
+  acl: ResourceAclDto;
+  spec: Record<string, unknown>;
+  tags: Record<string, string>;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface EvaluateAuthRequest {
+  userId: string;
+  tenantId: string;
+  groups: string[];
+  isSystemAdmin: boolean;
+  agentArn?: string;
+  agentAllowedActions?: string[];
+  agentAllowedResources?: string[];
+  targetArn: string;
+  action: string;
+}
+
+export interface EvaluateAuthResponse {
+  allowed: boolean;
+  reason: string;
+  matchedRule?: string | null;
+}
+
+

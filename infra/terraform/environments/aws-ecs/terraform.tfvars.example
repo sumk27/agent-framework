@@ -1,0 +1,12 @@
+aws_region          = "us-east-1"
+environment         = "prod"
+vpc_cidr            = "10.0.0.0/16"
+
+control_plane_image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/agent-platform-control-plane:latest"
+python_worker_image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/agent-platform-worker:latest"
+web_ui_image        = "123456789012.dkr.ecr.us-east-1.amazonaws.com/agent-platform-web-ui:latest"
+
+redis_uri               = "redis://master.agent-redis.xxxxxx.use1.cache.amazonaws.com:6379"
+kafka_bootstrap_servers = "b-1.agent-msk.xxxxxx.c2.kafka.us-east-1.amazonaws.com:9092,b-2.agent-msk.xxxxxx.c2.kafka.us-east-1.amazonaws.com:9092"
+temporal_target         = "temporal.internal.company.com:7233"
+qdrant_url              = "http://qdrant.internal.company.com:6333"

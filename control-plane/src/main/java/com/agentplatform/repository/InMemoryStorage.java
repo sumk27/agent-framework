@@ -52,6 +52,15 @@ public class InMemoryStorage implements PlatformStorage {
     }
 
     @Override
+    public List<AgentSpec> listAllSpecs(String tenantId) {
+        String prefix = tenantId + "#";
+        return specStore.entrySet().stream()
+            .filter(e -> e.getKey().startsWith(prefix))
+            .map(Map.Entry::getValue)
+            .toList();
+    }
+
+    @Override
     public AgentSpec saveSpec(String tenantId, AgentSpec spec) {
         specStore.put(specKey(tenantId, spec.metadata().name(), spec.metadata().version()), spec);
         return spec;

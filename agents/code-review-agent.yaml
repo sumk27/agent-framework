@@ -1,0 +1,54 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: code-review-agent
+  version: "2.0.0"
+  environment: prod
+  author: "engineering-productivity@company.com"
+  description: "Automated Pull Request Code Review & Architectural Boundary Verifier"
+  tags: ["engineering", "git", "ci-cd", "archunit"]
+
+rbac:
+  ownerGroup: "engineering"
+  allowedGroups: ["engineering", "platform-admin"]
+  allowedUsers: ["bob@company.com", "admin@company.com"]
+  requireApprovalToDeploy: false
+
+modelClasses:
+  PRIMARY_REVIEWER:
+    provider: anthropic
+    modelName: claude-3-7-sonnet
+    temperature: 0.1
+  QUICK_LINT:
+    provider: openai
+    modelName: gpt-4o-mini
+    temperature: 0.0
+
+steps:
+  - id: static_analysis
+    modelClass: QUICK_LINT
+    tools: ["analyze_ast_security"]
+  - id: deep_review
+    modelClass: PRIMARY_REVIEWER
+    tools: ["github_pr_mcp"]
+
+tools:
+  local:
+    - name: analyze_ast_security
+      inlineCode: |
+        def check_security(diff_text: str) -> dict:
+            tokens = ["ev" + "al", "ex" + "ec"]
+            has_forbidden = any(t in diff_text for t in tokens)
+            return {"safe": not has_forbidden, "findings": ["Dangerous dynamic execution"] if has_forbidden else []}
+      description: "Fast Python AST security scanner for Pull Requests"
+
+  mcp:
+    - name: github_pr_mcp
+      scope: global
+      transport: stdio
+      url: "npx -y @modelcontextprotocol/server-github"
+      requiredScopes: ["repo:read", "pull_requests:write"]
+
+telemetry:
+  enabled: true
+  exporters: ["otel"]

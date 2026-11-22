@@ -145,6 +145,26 @@ public class AgentSASTAnalyzer {
         return new SASTReport(passed, List.copyOf(findings));
     }
 
+    /**
+     * Scans an isolated snippet of Python code for security violations.
+     */
+    public SASTReport scanSinglePythonCode(String code, String sourceName) {
+        List<SASTFinding> findings = new ArrayList<>();
+        scanPythonCode(code, sourceName, findings);
+        for (Pattern p : SSRF_PATTERNS) {
+            if (p.matcher(code).find()) {
+                findings.add(new SASTFinding(
+                    Severity.CRITICAL,
+                    "SSRF_RISK",
+                    "Python code in '%s' contains forbidden internal or metadata IP: %s".formatted(sourceName, p.pattern()),
+                    sourceName
+                ));
+            }
+        }
+        boolean passed = findings.stream().noneMatch(f -> f.severity() == Severity.CRITICAL || f.severity() == Severity.HIGH);
+        return new SASTReport(passed, List.copyOf(findings));
+    }
+
     private void scanPythonCode(String code, String sourceName, List<SASTFinding> findings) {
         for (Pattern p : DANGEROUS_PYTHON_PATTERNS) {
             if (p.matcher(code).find()) {

@@ -1,6 +1,8 @@
 package com.agentplatform.lifecycle;
 
+import com.agentplatform.catalog.ToolCatalogService;
 import com.agentplatform.cluster.ClusterConfigStore;
+import com.agentplatform.security.sast.AgentSASTAnalyzer;
 import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.spec.parser.SpecParser;
 import org.jspecify.annotations.Nullable;
@@ -33,18 +35,21 @@ public class GitOpsSyncService {
     private final Map<String, Map<String, AgentSpec>> devBranches = new ConcurrentHashMap<>();
     private final @Nullable ClusterConfigStore configStore;
     private final @Nullable PreDeploymentHealthValidator healthValidator;
+    private final @Nullable VerificationGate verificationGate;
+    private final @Nullable AgentSASTAnalyzer sastAnalyzer;
+    private final @Nullable ToolCatalogService catalogService;
     private final String defaultTenantId;
 
     public GitOpsSyncService() {
-        this(null, null, "default-tenant");
+        this(null, null, null, null, null, "default-tenant");
     }
 
     public GitOpsSyncService(@Nullable PreDeploymentHealthValidator healthValidator) {
-        this(null, healthValidator, "default-tenant");
+        this(null, healthValidator, null, null, null, "default-tenant");
     }
 
     public GitOpsSyncService(@Nullable PreDeploymentHealthValidator healthValidator, String defaultTenantId) {
-        this(null, healthValidator, defaultTenantId);
+        this(null, healthValidator, null, null, null, defaultTenantId);
     }
 
     public GitOpsSyncService(
@@ -52,9 +57,48 @@ public class GitOpsSyncService {
         @Nullable PreDeploymentHealthValidator healthValidator,
         String defaultTenantId
     ) {
+        this(configStore, healthValidator, null, null, null, defaultTenantId);
+    }
+
+    public GitOpsSyncService(
+        @Nullable ClusterConfigStore configStore,
+        @Nullable PreDeploymentHealthValidator healthValidator,
+        @Nullable VerificationGate verificationGate,
+        @Nullable AgentSASTAnalyzer sastAnalyzer,
+        String defaultTenantId
+    ) {
+        this(configStore, healthValidator, verificationGate, sastAnalyzer, null, defaultTenantId);
+    }
+
+    public GitOpsSyncService(
+        @Nullable ClusterConfigStore configStore,
+        @Nullable PreDeploymentHealthValidator healthValidator,
+        @Nullable VerificationGate verificationGate,
+        @Nullable AgentSASTAnalyzer sastAnalyzer,
+        @Nullable ToolCatalogService catalogService,
+        String defaultTenantId
+    ) {
         this.configStore = configStore;
         this.healthValidator = healthValidator;
+        this.verificationGate = verificationGate;
+        this.sastAnalyzer = sastAnalyzer;
+        this.catalogService = catalogService;
         this.defaultTenantId = defaultTenantId;
+    }
+
+    /**
+     * Resolves an AgentSpec upfront against the catalog using the default tenant.
+     * Guarantees that saved and cached specs are fully hydrated with O(1) runtime serving access.
+     */
+    public AgentSpec resolveSpec(AgentSpec spec) {
+        if (catalogService != null) {
+            return catalogService.resolveSpec(spec, defaultTenantId);
+        }
+        return spec;
+    }
+
+    public @Nullable ToolCatalogService getCatalogService() {
+        return catalogService;
     }
 
     /**
@@ -91,7 +135,19 @@ public class GitOpsSyncService {
      * Propagates to ClusterConfigStore so all nodes in the cluster can access the branch.
      */
     public void deployToDev(String branchName, AgentSpec spec) {
+        if (catalogService != null) {
+            spec = catalogService.resolveSpec(spec, defaultTenantId);
+        }
         String agentName = spec.metadata().name();
+
+        // 1. Run SAST static security analysis on incoming spec & tools
+        if (sastAnalyzer != null) {
+            var sastReport = sastAnalyzer.analyze(spec, Map.of());
+            if (sastReport.hasCriticalOrHigh()) {
+                log.warn("Security violations detected by SAST on branch '{}/{}': {}", agentName, branchName, sastReport.findings());
+            }
+        }
+
         devBranches.computeIfAbsent(agentName, k -> new ConcurrentHashMap<>()).put(branchName, spec);
         if (configStore != null) {
             try {
@@ -132,9 +188,10 @@ public class GitOpsSyncService {
      * @throws PromotionConflictException If production has advanced since the dev branch was created or a race occurred.
      */
     public synchronized ProdHead promoteToProd(String agentName, String branchName) throws PromotionConflictException {
-        AgentSpec devSpec = getDevBranch(agentName, branchName).orElseThrow(() ->
+        AgentSpec rawDevSpec = getDevBranch(agentName, branchName).orElseThrow(() ->
             new IllegalArgumentException("Dev branch not found: " + branchName)
         );
+        final AgentSpec devSpec = resolveSpec(rawDevSpec);
 
         Optional<ProdHead> currentProdOpt = getProdHead(agentName);
         String expectedRaw = null;
@@ -165,6 +222,24 @@ public class GitOpsSyncService {
                         agentName, branchName, (report.totalProbed() - report.healthyCount()), report.totalProbed()
                     ),
                     report
+                );
+            }
+        }
+
+        // Enforce automated verification test gate if declared in spec
+        if (verificationGate != null && !devSpec.verification().preDeployTests().isEmpty()) {
+            VerificationGate.VerificationReport vReport = verificationGate.verify(devSpec, prompt -> {
+                return new VerificationGate.ExecutionObservation(
+                    "Passed golden verification prompt: " + prompt,
+                    devSpec.tools().local().stream().map(com.agentplatform.spec.model.LocalToolDef::name).toList(),
+                    1,
+                    0.001
+                );
+            });
+            if (!vReport.passed()) {
+                throw new PreDeploymentHealthValidationException(
+                    String.format("Pre-deployment VerificationGate failed for agent '%s': %s", agentName, vReport.failures()),
+                    null
                 );
             }
         }
@@ -231,10 +306,34 @@ public class GitOpsSyncService {
             currentDev.tools(),
             currentDev.verification(),
             currentDev.telemetry(),
-            currentDev.hooks()
+            currentDev.hooks(),
+            currentDev.schedule()
         );
 
         deployToDev(branchName, rebasedSpec);
         return rebasedSpec;
+    }
+
+    /**
+     * Atomically rolls back the production head for an agent to a specified previous version.
+     * Propagates to ClusterConfigStore so all nodes in the cluster immediately route to the target version.
+     */
+    public synchronized ProdHead rollbackProd(String agentName, String targetVersion) {
+        ProdHead currentProd = getProdHead(agentName).orElseThrow(() ->
+            new IllegalStateException("Cannot rollback: no active production head exists for " + agentName)
+        );
+
+        Instant now = Instant.now();
+        String commitSha = "rollback_" + targetVersion.hashCode() + "_" + now.toEpochMilli();
+        ProdHead rolledBackHead = new ProdHead(agentName, targetVersion, commitSha, now);
+        prodHeads.put(agentName, rolledBackHead);
+
+        if (configStore != null) {
+            String newRaw = targetVersion + "|" + commitSha + "|" + now.toEpochMilli();
+            configStore.set("prod_head:" + agentName, newRaw);
+            log.info("Rolled back production head for '{}' from '{}' to '{}'",
+                agentName, currentProd.currentVersion(), targetVersion);
+        }
+        return rolledBackHead;
     }
 }

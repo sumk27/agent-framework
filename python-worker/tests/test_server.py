@@ -48,3 +48,27 @@ async def test_worker_mcp_health_stdio():
         data = response.json()
         assert data["healthy"] is True
         assert data["statusCode"] == 200
+
+
+@pytest.mark.asyncio
+async def test_worker_execute_large_output_truncated():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # Generate 200 lines of output (>4096 chars)
+        code = "def run() -> str:\n    return '\\n'.join([f'Line {i}: ' + 'x' * 40 for i in range(200)])"
+        payload = {
+            "name": "generate_logs",
+            "inline_code": code,
+            "arguments": {},
+            "timeout_seconds": 5
+        }
+        response = await client.post("/v1/tools/execute", json=payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["success"] is True
+        assert data["truncated"] is True
+        assert data["totalLines"] == 200
+        assert "TOOL OUTPUT TRUNCATED" in data["output"]
+        assert "Line 0:" in data["output"]
+        assert "Line 199:" in data["output"]
+

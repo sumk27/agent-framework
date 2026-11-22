@@ -1,0 +1,76 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: order-resolution-agent
+  version: "1.0.0"
+  environment: dev
+  description: "Agent demonstrating Zero-LLM Direct API Calls and Dynamic Fast-Close Branching"
+
+instructions: |
+  You are an enterprise order resolution assistant.
+  - If the order has already been delivered, provide immediate closure without escalation.
+  - If the order is disputed or missing, escalate to complex resolution.
+
+modelClasses:
+  FAST_CHEAP:
+    provider: openai
+    modelName: gpt-4o-mini
+    temperature: 0.1
+  REASONING_HEAVY:
+    provider: anthropic
+    modelName: claude-3-7-sonnet
+    temperature: 0.2
+
+steps:
+  # STEP 1: Direct Tool/API Step (ZERO LLM CALL!)
+  # Executes lookup_order directly without consuming model tokens or incurring model latency.
+  - id: fetch_order_direct
+    directTool: lookup_order
+    next: evaluate_triage
+
+  # STEP 2: LLM Evaluation with Fast-Close Branching
+  # If the order is DELIVERED, branches immediately to END (Fast Close).
+  # If the order is DISPUTED, branches to dispute_resolution.
+  - id: evaluate_triage
+    modelClass: FAST_CHEAP
+    systemPrompt: |
+      Analyze the fetched order data.
+      Output valid JSON matching schema:
+      - If order status is 'DELIVERED', set status to 'RESOLVED' and explain delivery confirmation.
+      - If order status is 'LOST' or 'DAMAGED', set status to 'DISPUTE'.
+    outputSchema:
+      type: object
+      required: [status, explanation]
+      properties:
+        status:
+          type: string
+          enum: [RESOLVED, DISPUTE]
+        explanation:
+          type: string
+    branchRoutes:
+      RESOLVED: END               # Fast Close: Terminates workflow immediately without visiting subsequent steps
+      DISPUTE: dispute_resolution # Escalation route
+    next: END
+
+  # STEP 3: Escalation Step (only reached if dispute_resolution is branched to)
+  - id: dispute_resolution
+    modelClass: REASONING_HEAVY
+    systemPrompt: |
+      Coordinate dispute resolution, financial refunds, and customer support tickets.
+    tools: [calculate_vat, process_refund]
+    next: END
+
+tools:
+  local:
+    - name: lookup_order
+      entrypoint: "tools/order.py:lookup_order"
+      description: "Directly queries the order management database"
+      requireApproval: false
+    - name: calculate_vat
+      entrypoint: "tools/refund.py:calculate_vat"
+      description: "Calculates European VAT"
+      requireApproval: false
+    - name: process_refund
+      entrypoint: "tools/refund.py:process_refund"
+      description: "Executes financial refund (requires human approval)"
+      requireApproval: true

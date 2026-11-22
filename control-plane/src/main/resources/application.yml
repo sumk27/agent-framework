@@ -39,3 +39,8 @@ agentplatform:
     dynamodb-endpoint: ${DYNAMODB_ENDPOINT:http://localhost:8000}
   worker:
     endpoints: ${WORKER_ENDPOINTS:http://localhost:8000}
+  orchestration:
+    temporal-target: ${TEMPORAL_TARGET:localhost:7233}
+  rag:
+    qdrant-url: ${QDRANT_URL:http://localhost:6333}
+    collection: agent_knowledge_base

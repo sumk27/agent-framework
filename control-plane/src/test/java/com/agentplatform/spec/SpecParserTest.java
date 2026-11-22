@@ -280,9 +280,45 @@ class SpecParserTest {
             String content = java.nio.file.Files.readString(examplePath);
             AgentSpec spec = SpecParser.parseYaml(content);
             assertThat(spec.metadata().name()).isEqualTo("customer-support-agent");
+            assertThat(spec.instructions()).contains("enterprise customer support assistant for ACME Corp");
+            assertThat(spec.inputSchema()).isNotNull();
+            assertThat(spec.inputSchema()).containsKey("properties");
+            assertThat(spec.steps()).hasSize(2);
+            assertThat(spec.steps().get(0).systemPrompt()).contains("Classify the user inquiry");
+            assertThat(spec.steps().get(0).outputSchema()).isNotNull();
+            assertThat(spec.steps().get(0).next()).isEqualTo("complex_resolution");
             assertThat(spec.tools().local()).hasSize(3);
             assertThat(spec.tools().mcp()).hasSize(1);
             assertThat(spec.verification().preDeployTests()).hasSize(2);
         }
+    }
+
+    @Test
+    void shouldParseToolCatalogReferences() throws Exception {
+        String yaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: catalog-agent
+              version: "1.0.0"
+              environment: dev
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            steps:
+              - id: step-1
+                modelClass: default
+                tools: ["calculate_vat", "lookup_order"]
+            tools:
+              catalog:
+                - "calculate_vat"
+                - "catalog/tools/lookup_order.yaml"
+                - "arn:agentplatform:default-tenant:tool:def/process_refund:1.0.0"
+            """;
+
+        AgentSpec spec = SpecParser.parseYaml(yaml);
+        assertThat(spec.tools().catalog()).hasSize(3);
+        assertThat(spec.tools().catalog()).contains("calculate_vat", "catalog/tools/lookup_order.yaml");
     }
 }

@@ -97,7 +97,10 @@ public final class SpecParser {
 
         // 1. Verify modelClass references in steps
         for (var step : spec.steps()) {
-            if (!spec.modelClasses().containsKey(step.modelClass())) {
+            if (step.directTool() != null && !step.directTool().isBlank()) {
+                continue; // Direct tool step executes deterministic tool without an LLM modelClass
+            }
+            if (step.modelClass() == null || !spec.modelClasses().containsKey(step.modelClass())) {
                 throw new SpecValidationException(String.format(
                     "Step '%s' references undeclared modelClass '%s'. Declared classes: %s",
                     step.id(), step.modelClass(), spec.modelClasses().keySet()
@@ -133,6 +136,20 @@ public final class SpecParser {
             if (!declaredTools.add(mcp.name())) {
                 throw new SpecValidationException("Duplicate MCP tool name: " + mcp.name());
             }
+        }
+        for (var http : spec.tools().http()) {
+            if (!declaredTools.add(http.name())) {
+                throw new SpecValidationException("Duplicate HTTP tool name: " + http.name());
+            }
+        }
+        for (String catRef : spec.tools().catalog()) {
+            declaredTools.add(catRef);
+            String normalized = catRef.replaceFirst("^catalog:", "").replaceFirst("^tools/", "").replaceAll("\\.ya?ml$", "");
+            int lastSlash = normalized.lastIndexOf('/');
+            if (lastSlash >= 0) {
+                normalized = normalized.substring(lastSlash + 1);
+            }
+            declaredTools.add(normalized);
         }
 
         // 4. Verify step IDs and tool references

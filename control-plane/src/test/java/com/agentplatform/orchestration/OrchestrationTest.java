@@ -127,4 +127,47 @@ class OrchestrationTest {
         assertThat(compacted.get(compacted.size() - 2).content()).isEqualTo("Turn 5");
         assertThat(compacted.get(compacted.size() - 1).content()).isEqualTo("Turn 6");
     }
+
+    @Test
+    void shouldCompactBasedOnTokenBudgetWhenTurnsAreLow() throws Exception {
+        String yaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: budget-agent
+              version: "1.0.0"
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            compaction:
+              enabled: true
+              maxTurns: 20
+            steps:
+              - id: run
+                modelClass: default
+            """;
+
+        AgentSpec spec = SpecParser.parseYaml(yaml);
+
+        // Only 3 turns (far below maxTurns = 20), but large text content (>100 tokens)
+        List<CanonicalMessage> history = new ArrayList<>();
+        history.add(CanonicalMessage.user("A".repeat(400))); // ~100 tokens
+        history.add(CanonicalMessage.assistant("B".repeat(400))); // ~100 tokens
+        history.add(CanonicalMessage.user("Recent turn asking for status"));
+
+        // With token budget = 150, compaction should trigger even though turn count (3) < maxTurns (20)
+        assertThat(compactor.needsCompaction(spec, history, 150)).isTrue();
+
+        List<CanonicalMessage> compacted = compactor.compactWithTokenBudget(
+            spec,
+            history,
+            150,
+            olderTurns -> "Summarized large conversation turns."
+        );
+
+        assertThat(compacted).isNotEmpty();
+        assertThat(compacted.get(0).content()).contains("ROLLING SUMMARY OF PREVIOUS CONVERSATION");
+        assertThat(compacted.get(compacted.size() - 1).content()).isEqualTo("Recent turn asking for status");
+    }
 }

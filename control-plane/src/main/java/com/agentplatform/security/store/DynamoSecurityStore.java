@@ -1,7 +1,9 @@
 package com.agentplatform.security.store;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 import java.time.Instant;
 import java.util.List;
@@ -33,7 +35,22 @@ public class DynamoSecurityStore implements SecurityCredentialStore {
         long ttlEpochSeconds
     ) {}
 
+    private final @Nullable DynamoDbClient dynamoDbClient;
+    private final String tableName;
     private final Map<String, DynamoAuthItem> table = new ConcurrentHashMap<>();
+
+    public DynamoSecurityStore() {
+        this(null, "agent_security_store");
+    }
+
+    public DynamoSecurityStore(@Nullable DynamoDbClient dynamoDbClient) {
+        this(dynamoDbClient, "agent_security_store");
+    }
+
+    public DynamoSecurityStore(@Nullable DynamoDbClient dynamoDbClient, String tableName) {
+        this.dynamoDbClient = dynamoDbClient;
+        this.tableName = tableName;
+    }
 
     private String buildPk(String tenantId) {
         return "TENANT#" + tenantId + "#AUTH";

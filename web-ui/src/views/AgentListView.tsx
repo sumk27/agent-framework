@@ -8,6 +8,9 @@ import {
   Bot,
 } from 'lucide-react';
 import { AgentDefinition, UserProfile, getAgentPermission } from '../api/agents';
+import { Badge } from '../components/ui/Badge';
+import { EmptyState } from '../components/ui/EmptyState';
+import { cn } from '../lib/utils';
 
 interface AgentListViewProps {
   agents: AgentDefinition[];
@@ -50,7 +53,7 @@ export const AgentListView: React.FC<AgentListViewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 py-4">
-      {/* Hero Header (Linear / Vercel style) */}
+      {/* Hero Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-slate-800/80">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2.5">
@@ -62,18 +65,16 @@ export const AgentListView: React.FC<AgentListViewProps> = ({
         </div>
 
         {/* High-level status counters */}
-        <div className="flex items-center gap-3 text-xs font-mono text-slate-400 shrink-0">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
-            <span className="text-white font-semibold">{agents.length}</span> Total
-          </div>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
-            <span className="w-2 h-2 rounded-full bg-emerald-400" />
-            <span className="text-white font-semibold">{prodCount}</span> In Prod
-          </div>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
-            <span className="w-2 h-2 rounded-full bg-blue-400" />
-            <span className="text-white font-semibold">{agents.length - prodCount}</span> In Dev
-          </div>
+        <div className="flex items-center gap-2.5 text-xs font-mono text-slate-400 shrink-0">
+          <Badge variant="subtle" size="sm">
+            <span className="text-white font-semibold mr-1">{agents.length}</span> Total
+          </Badge>
+          <Badge variant="success" size="sm" dot>
+            <span className="text-white font-semibold mr-1">{prodCount}</span> In Prod
+          </Badge>
+          <Badge variant="info" size="sm" dot>
+            <span className="text-white font-semibold mr-1">{agents.length - prodCount}</span> In Dev
+          </Badge>
         </div>
       </div>
 
@@ -81,13 +82,14 @@ export const AgentListView: React.FC<AgentListViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* Search */}
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search agents by name, tool, or tag..."
-            className="w-full bg-slate-900/80 border border-slate-800 focus:border-slate-700 rounded-xl pl-10 pr-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none transition shadow-sm"
+            aria-label="Search agents"
+            className="w-full bg-slate-900/80 border border-slate-800 focus:border-slate-700 rounded-xl pl-10 pr-4 py-2 text-xs text-white placeholder-slate-500 focus-visible:ring-2 focus-visible:ring-emerald-500/50 transition shadow-sm"
           />
         </div>
 
@@ -95,32 +97,35 @@ export const AgentListView: React.FC<AgentListViewProps> = ({
         <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-900/60 border border-slate-800 text-xs font-medium">
           <button
             onClick={() => setFilterMode('all')}
-            className={`px-3 py-1 rounded-lg transition ${
+            className={cn(
+              'px-3 py-1 rounded-lg transition-colors',
               filterMode === 'all'
                 ? 'bg-slate-800 text-white shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
-            }`}
+            )}
           >
             All ({agents.length})
           </button>
           <button
             onClick={() => setFilterMode('editable')}
-            className={`px-3 py-1 rounded-lg transition flex items-center gap-1.5 ${
+            className={cn(
+              'px-3 py-1 rounded-lg transition-colors flex items-center gap-1.5',
               filterMode === 'editable'
                 ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
-            }`}
+            )}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
             Can Edit ({editableCount})
           </button>
           <button
             onClick={() => setFilterMode('readonly')}
-            className={`px-3 py-1 rounded-lg transition flex items-center gap-1.5 ${
+            className={cn(
+              'px-3 py-1 rounded-lg transition-colors flex items-center gap-1.5',
               filterMode === 'readonly'
                 ? 'bg-slate-800 text-amber-300 border border-amber-500/40 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
-            }`}
+            )}
           >
             <Lock className="w-3 h-3 text-amber-400" />
             Read-Only ({agents.length - editableCount})
@@ -128,12 +133,13 @@ export const AgentListView: React.FC<AgentListViewProps> = ({
         </div>
       </div>
 
-      {/* Agents Table / List (Vercel & Linear Style) */}
+      {/* Agents Table / List */}
       <div className="bg-slate-900/70 border border-slate-800/80 rounded-2xl overflow-hidden shadow-sm divide-y divide-slate-800/60">
         {filteredAgents.length === 0 ? (
-          <div className="text-center py-16 text-xs text-slate-500">
-            No agents found matching your query and filter criteria.
-          </div>
+          <EmptyState
+            title="No matching agents found"
+            description="Try adjusting your search query or filter settings."
+          />
         ) : (
           filteredAgents.map((agent) => {
             const perm = getAgentPermission(currentUser, agent);
@@ -143,7 +149,15 @@ export const AgentListView: React.FC<AgentListViewProps> = ({
               <div
                 key={agent.id}
                 onClick={() => onSelectAgent(agent.id)}
-                className="group p-5 hover:bg-slate-850/60 transition-colors cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4"
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectAgent(agent.id);
+                  }
+                }}
+                className="group p-5 hover:bg-slate-850/60 transition-colors cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4 focus-visible:bg-slate-850/80"
               >
                 {/* Left: Agent Identity & Summary */}
                 <div className="space-y-1.5 flex-1 min-w-0 pr-4">
@@ -152,34 +166,28 @@ export const AgentListView: React.FC<AgentListViewProps> = ({
                       <Bot className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 transition" />
                       {agent.name}
                     </span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">
+                    <Badge variant="outline" size="xs">
                       v{agent.version}
-                    </span>
+                    </Badge>
 
-                    {/* Environment Pill */}
-                    {agent.environment === 'prod' ? (
-                      <span className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                        Production
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                        Development
-                      </span>
-                    )}
+                    {/* Environment Badge */}
+                    <Badge
+                      variant={agent.environment === 'prod' ? 'success' : 'info'}
+                      size="xs"
+                      dot
+                    >
+                      {agent.environment === 'prod' ? 'Production' : 'Development'}
+                    </Badge>
 
-                    {/* Access Level Pill */}
+                    {/* Access Level Badge */}
                     {isEditable ? (
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                      <Badge variant="success" size="xs" icon={<CheckCircle2 className="w-3 h-3" />}>
                         Editor
-                      </span>
+                      </Badge>
                     ) : (
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-amber-300/90 border border-slate-700 flex items-center gap-1">
-                        <Lock className="w-3 h-3 text-amber-400" />
+                      <Badge variant="warning" size="xs" icon={<Lock className="w-3 h-3" />}>
                         Viewer
-                      </span>
+                      </Badge>
                     )}
                   </div>
 

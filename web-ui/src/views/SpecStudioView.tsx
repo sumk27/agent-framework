@@ -14,23 +14,24 @@ import {
   Cpu,
   FileCode,
   ShieldCheck,
-  ExternalLink,
 } from 'lucide-react';
 import { ApiClient } from '../api/client';
 import { ExecuteToolResponse } from '../api/types';
 import { AgentDefinition, UserProfile, getAgentPermission } from '../api/agents';
 import { useToast } from '../components/Toast';
+import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
+import { cn } from '../lib/utils';
 
 interface SpecStudioViewProps {
   agent: AgentDefinition;
   currentUser: UserProfile;
-  onNavigateCatalog?: () => void;
 }
 
 export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
   agent,
   currentUser,
-  onNavigateCatalog,
 }) => {
   const { toast } = useToast();
   const [yamlContent, setYamlContent] = useState(agent.yamlContent);
@@ -122,16 +123,16 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Banner & Actions */}
-      <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
+      <Card className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5">
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-white flex items-center gap-2">
               <Code2 className="w-5 h-5 text-emerald-400" />
               Spec Studio &bull; {agent.name}
             </h2>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">
+            <Badge variant="outline" size="xs">
               v{agent.version}
-            </span>
+            </Badge>
           </div>
           <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
             {agent.description}
@@ -150,28 +151,27 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
             />
           </div>
 
-          <button
+          <Button
+            variant={isEditable ? 'primary' : 'secondary'}
+            size="md"
+            disabled={!isEditable}
+            loading={deployLoading}
+            icon={isEditable ? <Send className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
             onClick={handleDeployToDev}
-            disabled={deployLoading || !isEditable}
-            className={`flex items-center gap-2 font-semibold px-4 py-2 rounded-xl text-xs transition shadow-md ${
-              isEditable
-                ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/30'
-                : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50'
-            }`}
           >
-            {isEditable ? <Send className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
             {deployLoading ? 'Deploying...' : isEditable ? 'Deploy to Dev' : 'Read-Only (Locked)'}
-          </button>
+          </Button>
         </div>
-      </div>
+      </Card>
 
       {/* RBAC Access Notification Banner */}
       <div
-        className={`p-4 rounded-2xl border text-xs flex items-center justify-between gap-3 shadow-sm ${
+        className={cn(
+          'p-4 rounded-2xl border text-xs flex items-center justify-between gap-3 shadow-sm',
           isEditable
             ? 'bg-emerald-950/30 border-emerald-800/80 text-emerald-300'
             : 'bg-amber-950/30 border-amber-800/80 text-amber-300'
-        }`}
+        )}
       >
         <div className="flex items-center gap-2.5">
           {isEditable ? (
@@ -188,20 +188,11 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
             </span>
           </div>
         </div>
-
-        {onNavigateCatalog && (
-          <button
-            onClick={onNavigateCatalog}
-            className="text-[11px] underline hover:text-white flex items-center gap-1 shrink-0 font-medium"
-          >
-            Change Agent in Catalog <ExternalLink className="w-3 h-3" />
-          </button>
-        )}
       </div>
 
       {/* Feature Highlights Pills */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="bg-slate-900/60 border border-slate-800/80 p-3 rounded-xl flex items-center gap-3">
+        <Card className="p-3 flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400 shrink-0">
             <Cpu className="w-4 h-4" />
           </div>
@@ -211,9 +202,9 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
               {agent.modelClasses.fastCheap} &bull; {agent.modelClasses.reasoningHeavy}
             </p>
           </div>
-        </div>
+        </Card>
 
-        <div className="bg-slate-900/60 border border-slate-800/80 p-3 rounded-xl flex items-center gap-3">
+        <Card className="p-3 flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-400 shrink-0">
             <Layers className="w-4 h-4" />
           </div>
@@ -221,9 +212,9 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
             <p className="text-[11px] text-slate-400">Tools Available</p>
             <p className="text-xs font-bold text-slate-200">{agent.tools.length} configured</p>
           </div>
-        </div>
+        </Card>
 
-        <div className="bg-slate-900/60 border border-slate-800/80 p-3 rounded-xl flex items-center gap-3">
+        <Card className="p-3 flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-400 shrink-0">
             <Sparkles className="w-4 h-4" />
           </div>
@@ -233,9 +224,9 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
               {agent.requireApprovalToDeploy ? 'Approval Required' : 'Autonomous'}
             </p>
           </div>
-        </div>
+        </Card>
 
-        <div className="bg-slate-900/60 border border-slate-800/80 p-3 rounded-xl flex items-center gap-3">
+        <Card className="p-3 flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center text-purple-400 shrink-0">
             <ShieldCheck className="w-4 h-4" />
           </div>
@@ -243,7 +234,7 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
             <p className="text-[11px] text-slate-400">Owner Group</p>
             <p className="text-xs font-bold text-emerald-400 truncate">{agent.ownerGroup}</p>
           </div>
-        </div>
+        </Card>
       </div>
 
       {/* Main Grid: YAML Editor vs Tool Sandbox */}
@@ -255,9 +246,9 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
               <FileCode className="w-4 h-4 text-emerald-400" />
               <span>agent.yaml ({agent.name})</span>
               {!isEditable && (
-                <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded flex items-center gap-1">
-                  <Lock className="w-2.5 h-2.5" /> Read-Only
-                </span>
+                <Badge variant="warning" size="xs">
+                  <Lock className="w-2.5 h-2.5 inline mr-1" /> Read-Only
+                </Badge>
               )}
             </div>
 
@@ -278,11 +269,12 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
               onChange={(e) => setYamlContent(e.target.value)}
               readOnly={!isEditable}
               rows={24}
-              className={`w-full font-mono text-xs p-4 rounded-xl border border-slate-800/80 focus:outline-none resize-none leading-relaxed transition ${
+              className={cn(
+                'w-full font-mono text-xs p-4 rounded-xl border border-slate-800/80 focus:outline-none resize-none leading-relaxed transition',
                 isEditable
                   ? 'bg-slate-950 text-emerald-300 focus:border-emerald-500/50'
                   : 'bg-slate-950/60 text-slate-400 cursor-not-allowed select-text'
-              }`}
+              )}
               spellCheck={false}
             />
           </div>
@@ -302,9 +294,9 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
               <Wrench className="w-4 h-4 text-amber-400" />
               Tool Execution Sandbox
             </div>
-            <span className="text-[11px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full font-mono">
+            <Badge variant="warning" size="xs">
               Live Hooks
-            </span>
+            </Badge>
           </div>
 
           <div className="p-4 space-y-4 flex-1">
@@ -325,11 +317,12 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                         setToolArgs('{\n  "target": "cluster-default"\n}');
                       }
                     }}
-                    className={`p-2.5 text-xs rounded-xl border text-left transition ${
+                    className={cn(
+                      'p-2.5 text-xs rounded-xl border text-left transition',
                       toolName === t
                         ? 'bg-emerald-950/60 border-emerald-600 text-emerald-300'
                         : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-                    }`}
+                    )}
                   >
                     <p className="font-bold font-mono truncate">{t}</p>
                     <p className="text-[10px] text-slate-500 mt-0.5">Click to test</p>
@@ -356,31 +349,34 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
               />
             </div>
 
-            <button
+            <Button
+              variant="primary"
+              size="md"
+              loading={toolLoading}
+              icon={<Send className="w-3.5 h-3.5" />}
               onClick={handleExecuteTool}
-              disabled={toolLoading}
-              className="w-full py-2.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-semibold rounded-xl text-xs transition flex items-center justify-center gap-2 shadow-md shadow-amber-950/30"
+              className="w-full bg-amber-600 hover:bg-amber-500 border-amber-500/30"
             >
-              <Send className="w-3.5 h-3.5" />
               {toolLoading ? 'Executing via Python Worker...' : 'Execute Tool in Sandbox'}
-            </button>
+            </Button>
 
             {/* Output Panel */}
             {toolResult && (
-              <div className="space-y-3 bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs">
+              <div className="space-y-3 bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs animate-fade-in">
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-slate-300 font-semibold">{toolResult.toolName}</span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                  <Badge
+                    variant={
                       toolResult.status === 'EXECUTED'
-                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        ? 'success'
                         : toolResult.status === 'WAITING_APPROVAL'
-                        ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                        : 'bg-red-500/20 text-red-400 border border-red-500/30'
-                    }`}
+                        ? 'warning'
+                        : 'error'
+                    }
+                    size="xs"
                   >
                     {toolResult.status}
-                  </span>
+                  </Badge>
                 </div>
 
                 <div>
@@ -391,6 +387,18 @@ export const SpecStudioView: React.FC<SpecStudioViewProps> = ({
                       : String(toolResult.output)}
                   </pre>
                 </div>
+
+                {toolResult.truncated && toolResult.scratchRef && (
+                  <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-800/50 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="text-amber-300 flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                      <span>Output truncated &amp; spilled to scratch storage.</span>
+                    </div>
+                    <Badge variant="warning" size="xs">
+                      {toolResult.scratchRef}
+                    </Badge>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between text-[11px] pt-2 border-t border-slate-900">
                   <span className="text-slate-400 flex items-center gap-1.5">

@@ -1,0 +1,50 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: tenant-agent-pipelines
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: tenant-agent-pipelines
+    app.kubernetes.io/part-of: agent-platform
+spec:
+  goTemplate: true
+  generators:
+    # Multi-Tenant Multi-Repo Generator
+    - list:
+        elements:
+          - tenant: "fintech"
+            repo: "https://github.com/acme-corp/fintech-agents.git"
+            branch: "main"
+            path: "agents"
+            namespace: "agent-fintech"
+          - tenant: "healthcare"
+            repo: "https://github.com/acme-corp/healthcare-agents.git"
+            branch: "main"
+            path: "specs"
+            namespace: "agent-healthcare"
+          - tenant: "support"
+            repo: "https://github.com/acme-corp/support-bot-fleet.git"
+            branch: "main"
+            path: "agents"
+            namespace: "agent-support"
+  template:
+    metadata:
+      name: "{{.tenant}}-agent-fleet"
+      labels:
+        agentplatform.io/tenant: "{{.tenant}}"
+    spec:
+      project: "tenant-{{.tenant}}-project"
+      source:
+        repoURL: "{{.repo}}"
+        targetRevision: "{{.branch}}"
+        path: "{{.path}}"
+      destination:
+        server: "https://kubernetes.default.svc"
+        namespace: "{{.namespace}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ApplyOutOfSyncOnly=true
