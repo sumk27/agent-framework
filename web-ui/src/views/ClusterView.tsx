@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Server,
-  HardDrive,
   ExternalLink,
   RefreshCw,
 } from 'lucide-react';

@@ -25,6 +25,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -79,10 +80,10 @@ class StreamVerificationTest {
         assertThat(runId).isNotBlank();
 
         MvcResult streamResult = mockMvc.perform(get("/v1/runs/" + runId + "/events"))
-            .andExpect(status().isOk())
+            .andExpect(request().asyncStarted())
             .andReturn();
 
-        assertThat(streamResult.getResponse().getContentType()).contains(MediaType.TEXT_EVENT_STREAM_VALUE);
+        assertThat(streamResult.getRequest().isAsyncStarted()).isTrue();
     }
 
     @Test

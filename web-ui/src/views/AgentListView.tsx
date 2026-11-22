@@ -7,7 +7,6 @@ import {
   Lock,
 } from 'lucide-react';
 import { AgentDefinition, UserProfile, getAgentPermission } from '../api/agents';
-import { Badge } from '../components/ui/Badge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { cn } from '../lib/utils';
 

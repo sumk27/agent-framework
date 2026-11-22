@@ -2,10 +2,7 @@ import React, { useState } from 'react';
 import {
   Clock,
   Coins,
-  CheckCircle2,
-  AlertCircle,
   ShieldCheck,
-  Send,
   RefreshCw,
   Check,
   X,
@@ -13,7 +10,6 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { useAgentRun } from '../hooks/useAgentRun';
-import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';

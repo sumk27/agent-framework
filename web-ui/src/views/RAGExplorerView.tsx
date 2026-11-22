@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Search,
   UploadCloud,
   CheckCircle2,
   Sliders,
