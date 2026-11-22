@@ -129,7 +129,7 @@ public class RunLifecycleController {
         String activeProdVersion = gitopsService.getProdHead(agentName)
                 .map(GitOpsSyncService.ProdHead::currentVersion)
                 .orElse("1.0.0");
-        String pinnedVersion = sessionRouter.resolveVersion(sessionId, agentName, activeProdVersion);
+        String pinnedVersion = sessionRouter.resolveVersion(sessionId, agentName, activeProdVersion, agentRepo);
 
         // Retrieve AgentSpec and Hook Configurations
         Optional<AgentSpec> specOpt = agentRepo.getSpec(tenantId, agentName, pinnedVersion);

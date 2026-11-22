@@ -82,7 +82,7 @@ public class AgentRuntimeController {
             .map(GitOpsSyncService.ProdHead::currentVersion)
             .orElse("1.0.0");
 
-        String pinnedVersion = sessionRouter.resolveVersion(sessionId, agentName, activeProdVersion);
+        String pinnedVersion = sessionRouter.resolveVersion(sessionId, agentName, activeProdVersion, agentRepo);
 
         // 2. Extract user query
         String userQuery = request.messages().isEmpty() ? "" :
@@ -178,7 +178,7 @@ public class AgentRuntimeController {
         String activeProdVersion = gitopsService.getProdHead(agentName)
             .map(GitOpsSyncService.ProdHead::currentVersion)
             .orElse("1.0.0");
-        String pinnedVersion = sessionRouter.resolveVersion(sessId, agentName, activeProdVersion);
+        String pinnedVersion = sessionRouter.resolveVersion(sessId, agentName, activeProdVersion, agentRepo);
 
         Optional<AgentSpec> specOpt = agentRepo.getSpec("default-tenant", agentName, pinnedVersion);
         if (specOpt.isEmpty()) {

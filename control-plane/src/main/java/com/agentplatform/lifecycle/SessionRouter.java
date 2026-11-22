@@ -1,6 +1,7 @@
 package com.agentplatform.lifecycle;
 
 import com.agentplatform.ephemeral.EphemeralStateStore;
+import com.agentplatform.repository.AgentRepository;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
@@ -29,6 +30,7 @@ public class SessionRouter {
     private final @Nullable EphemeralStateStore ephemeralStore;
     private final Map<String, SessionLease> localFallback = new ConcurrentHashMap<>();
     private final Map<String, CanaryTrafficManager> canaryManagers = new ConcurrentHashMap<>();
+    private final DAGMigrationEvaluator migrationEvaluator = new DAGMigrationEvaluator();
 
     public SessionRouter() {
         this(null);
@@ -36,6 +38,10 @@ public class SessionRouter {
 
     public SessionRouter(@Nullable EphemeralStateStore ephemeralStore) {
         this.ephemeralStore = ephemeralStore;
+    }
+
+    public DAGMigrationEvaluator getMigrationEvaluator() {
+        return migrationEvaluator;
     }
 
     public void setCanary(String agentName, CanaryTrafficManager canary) {
@@ -55,27 +61,65 @@ public class SessionRouter {
     }
 
     /**
-     * Resolves the target agent version for a request.
-     * If an existing session is pinned in Redis or memory, returns the pinned version.
-     * If a new session and canary traffic routing is active, splits traffic according to canary weight.
-     * Otherwise, binds the session to the current active production version.
+     * Resolves the target agent version for a request considering VersionMigrationPolicy.
+     * If an existing session is pinned to an older version and a new active version has been deployed:
+     * - PIN_TO_OLD (default): retains the pinned older version until completion.
+     * - RESTART_WITH_NEW: re-pins the session to the new active version.
+     * - TRANSFER_TO_NEW: re-pins the session to the new active version for live DAG transfer.
      */
-    public String resolveVersion(String sessionId, String agentName, String activeProdVersion) {
+    public String resolveVersion(
+        String sessionId,
+        String agentName,
+        String activeProdVersion,
+        @Nullable AgentRepository agentRepo
+    ) {
+        String existingPinned = null;
         if (ephemeralStore != null) {
-            Optional<String> pinned = ephemeralStore.getSessionPinnedVersion(sessionId, agentName);
-            if (pinned.isPresent()) {
-                return pinned.get();
+            existingPinned = ephemeralStore.getSessionPinnedVersion(sessionId, agentName).orElse(null);
+        } else {
+            SessionLease lease = localFallback.get(sessionId);
+            if (lease != null) {
+                existingPinned = lease.pinnedVersion();
             }
-            String targetVersion = selectTargetVersion(sessionId, agentName, activeProdVersion);
-            ephemeralStore.pinSessionVersion(sessionId, agentName, targetVersion, Duration.ofHours(24));
-            return targetVersion;
         }
 
-        SessionLease lease = localFallback.computeIfAbsent(sessionId, id -> {
-            String targetVersion = selectTargetVersion(id, agentName, activeProdVersion);
-            return new SessionLease(id, agentName, targetVersion, System.currentTimeMillis(), System.currentTimeMillis());
-        });
-        return lease.pinnedVersion();
+        if (existingPinned != null) {
+            if (existingPinned.equals(activeProdVersion)) {
+                return existingPinned;
+            }
+            // A different version is now active in production! Check migration policy.
+            if (agentRepo != null) {
+                var newSpecOpt = agentRepo.getSpec("default-tenant", agentName, activeProdVersion);
+                if (newSpecOpt.isPresent()) {
+                    var policy = newSpecOpt.get().migrationPolicy();
+                    if (policy == com.agentplatform.spec.model.VersionMigrationPolicy.RESTART_WITH_NEW ||
+                        policy == com.agentplatform.spec.model.VersionMigrationPolicy.TRANSFER_TO_NEW) {
+                        pinSession(sessionId, agentName, activeProdVersion);
+                        return activeProdVersion;
+                    }
+                }
+            }
+            // Default: PIN_TO_OLD (drain session on older version)
+            return existingPinned;
+        }
+
+        String targetVersion = selectTargetVersion(sessionId, agentName, activeProdVersion);
+        pinSession(sessionId, agentName, targetVersion);
+        return targetVersion;
+    }
+
+    private void pinSession(String sessionId, String agentName, String version) {
+        if (ephemeralStore != null) {
+            ephemeralStore.pinSessionVersion(sessionId, agentName, version, Duration.ofHours(24));
+        }
+        localFallback.put(sessionId, new SessionLease(sessionId, agentName, version, System.currentTimeMillis(), System.currentTimeMillis()));
+    }
+
+    /**
+     * Resolves the target agent version for a request (defaults to PIN_TO_OLD on conflict).
+     */
+    public String resolveVersion(String sessionId, String agentName, String activeProdVersion) {
+        return resolveVersion(sessionId, agentName, activeProdVersion, null);
     }
 
     private String selectTargetVersion(String sessionId, String agentName, String activeProdVersion) {

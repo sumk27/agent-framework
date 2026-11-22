@@ -90,4 +90,8 @@ public record AgentSpec(
         hooks = hooks == null ? HooksConfig.empty() : hooks;
         schedule = schedule == null ? ScheduleConfig.empty() : schedule;
     }
+
+    public VersionMigrationPolicy migrationPolicy() {
+        return metadata != null ? metadata.effectiveMigrationPolicy() : VersionMigrationPolicy.PIN_TO_OLD;
+    }
 }

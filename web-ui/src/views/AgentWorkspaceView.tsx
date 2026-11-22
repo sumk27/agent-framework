@@ -9,6 +9,9 @@ import {
   Layers,
   Cpu,
   Lock,
+  SlidersHorizontal,
+  Play,
+  Terminal,
 } from 'lucide-react';
 import { AgentDefinition, UserProfile, getAgentPermission } from '../api/agents';
 import { SpecStudioView } from './SpecStudioView';
@@ -17,13 +20,13 @@ import { RunInspectorView } from './RunInspectorView';
 import { GitOpsView } from './GitOpsView';
 import { AgentModelsView } from './AgentModelsView';
 import { AgentToolsView } from './AgentToolsView';
-import { ApiClient } from '../api/client';
-import { useToast } from '../components/Toast';
-import { Button } from '../components/ui/Button';
+import { RunTestbenchView } from './RunTestbenchView';
 import { Card } from '../components/ui/Card';
 import { cn } from '../lib/utils';
 
-export type WorkspaceTab = 'overview' | 'models' | 'tools' | 'spec' | 'chat' | 'runs' | 'gitops';
+export type WorkspaceMode = 'plan' | 'run';
+export type PlanSubTab = 'spec' | 'tools' | 'models' | 'gitops';
+export type RunSubTab = 'chat' | 'runs' | 'testbench' | 'overview';
 
 interface AgentWorkspaceViewProps {
   agent: AgentDefinition;
@@ -38,12 +41,10 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
   onBack,
   onUpdateAgent,
 }) => {
-  const { toast } = useToast();
   const [currentAgent, setCurrentAgent] = useState<AgentDefinition>(agent);
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
-  const [quickPrompt, setQuickPrompt] = useState('Calculate VAT for order #9021');
-  const [quickTesting, setQuickTesting] = useState(false);
-  const [quickResult, setQuickResult] = useState<string | null>(null);
+  const [mode, setMode] = useState<WorkspaceMode>('plan');
+  const [activePlanTab, setActivePlanTab] = useState<PlanSubTab>('spec');
+  const [activeRunTab, setActiveRunTab] = useState<RunSubTab>('chat');
 
   useEffect(() => {
     setCurrentAgent(agent);
@@ -57,43 +58,26 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
     onUpdateAgent?.(updated);
   };
 
-  const handleQuickTest = async () => {
-    if (!quickPrompt.trim()) return;
-    setQuickTesting(true);
-    setQuickResult(null);
-    try {
-      const res = await ApiClient.createChatCompletion({
-        model: currentAgent.name,
-        messages: [{ role: 'user', content: quickPrompt }],
-      });
-      setQuickResult(res.choices[0]?.message.content || 'Completed');
-      toast({ type: 'success', title: 'Agent Responded', description: 'Execution successful.' });
-    } catch (err: unknown) {
-      toast({
-        type: 'error',
-        title: 'Execution Error',
-        description: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setQuickTesting(false);
-    }
-  };
-
-  const tabs: { id: WorkspaceTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'overview', label: 'Overview', icon: <Layers className="w-3.5 h-3.5" /> },
-    { id: 'models', label: 'Models', icon: <Cpu className="w-3.5 h-3.5" /> },
+  const planTabs: { id: PlanSubTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'spec', label: 'Spec & Prompts', icon: <Code2 className="w-3.5 h-3.5" /> },
     { id: 'tools', label: 'Tools & MCPs', icon: <Wrench className="w-3.5 h-3.5" /> },
-    { id: 'spec', label: 'Spec YAML', icon: <Code2 className="w-3.5 h-3.5" /> },
-    { id: 'chat', label: 'Chat Playground', icon: <MessageSquare className="w-3.5 h-3.5" /> },
-    { id: 'runs', label: 'Runs & Traces', icon: <PlayCircle className="w-3.5 h-3.5" /> },
+    { id: 'models', label: 'Model Routing', icon: <Cpu className="w-3.5 h-3.5" /> },
     { id: 'gitops', label: 'Deployments', icon: <GitBranch className="w-3.5 h-3.5" /> },
+  ];
+
+  const runTabs: { id: RunSubTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'chat', label: 'Live Playground', icon: <MessageSquare className="w-3.5 h-3.5" /> },
+    { id: 'runs', label: 'Runs & Traces', icon: <PlayCircle className="w-3.5 h-3.5" /> },
+    { id: 'testbench', label: 'Testbench & Sandbox', icon: <Terminal className="w-3.5 h-3.5" /> },
+    { id: 'overview', label: 'Telemetry & Overview', icon: <Layers className="w-3.5 h-3.5" /> },
   ];
 
   return (
     <div className="max-w-6xl mx-auto space-y-4 py-2">
-      {/* Workspace Header */}
+      {/* Retool-inspired Header & Mode Switcher */}
       <div className="space-y-3 pb-3 border-b border-zinc-800/60">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Left: Agent Identity */}
           <div className="flex items-center gap-3">
             <button
               onClick={onBack}
@@ -132,132 +116,179 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
               </p>
             </div>
           </div>
+
+          {/* Right: Retool-style High-Contrast Mode Switcher */}
+          <div className="flex items-center p-1 bg-zinc-900/90 border border-zinc-800/80 rounded-lg self-start sm:self-auto shadow-xs">
+            <button
+              type="button"
+              onClick={() => setMode('plan')}
+              className={cn(
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer',
+                mode === 'plan'
+                  ? 'bg-zinc-800 text-zinc-100 shadow-xs border border-zinc-700/60'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              )}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
+              <span>Setup &amp; Plan</span>
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-sky-950/80 text-sky-400 border border-sky-800/60 font-mono">
+                BUILD
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMode('run')}
+              className={cn(
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer',
+                mode === 'run'
+                  ? 'bg-zinc-800 text-zinc-100 shadow-xs border border-zinc-700/60'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              )}
+            >
+              <Play className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Run Mode</span>
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-800/60 font-mono">
+                LIVE
+              </span>
+            </button>
+          </div>
         </div>
 
-        {/* Linear/Vercel Style Clean Tab Bar */}
-        <div className="flex items-center gap-1 overflow-x-auto pt-1">
-          {tabs.map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap',
-                  isActive
-                    ? 'text-zinc-100 bg-zinc-900 border border-zinc-800/80 shadow-xs'
-                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/40'
-                )}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+        {/* Mode-Specific Sub-Navigation Bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-zinc-900">
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {mode === 'plan' ? (
+              planTabs.map((tab) => {
+                const isActive = activePlanTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActivePlanTab(tab.id)}
+                    className={cn(
+                      'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap',
+                      isActive
+                        ? 'text-zinc-100 bg-zinc-900 border border-zinc-800/80 shadow-xs'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/40'
+                    )}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })
+            ) : (
+              runTabs.map((tab) => {
+                const isActive = activeRunTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveRunTab(tab.id)}
+                    className={cn(
+                      'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap',
+                      isActive
+                        ? 'text-zinc-100 bg-zinc-900 border border-zinc-800/80 shadow-xs'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/40'
+                    )}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div className="text-[11px] font-mono text-zinc-500 hidden md:block">
+            {mode === 'plan' ? (
+              <span className="flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                Setup Mode: Declarative Architecture &amp; Spec Authoring
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                Run Mode: Real-Time Token Streaming &amp; Execution Traces
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Tab Contents */}
-      {activeTab === 'overview' && (
-        <div className="space-y-5">
-          {/* Bento Stats Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <Card>
-              <span className="text-[11px] text-zinc-500 font-medium">Model Configuration</span>
-              <p className="text-xs font-mono font-medium text-zinc-200 mt-1">
-                Fast: {currentAgent.modelClasses.fastCheap}
-              </p>
-              <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
-                Reasoning: {currentAgent.modelClasses.reasoningHeavy}
-              </p>
-            </Card>
+      {/* Mode View Contents */}
+      {mode === 'plan' && (
+        <div>
+          {activePlanTab === 'spec' && (
+            <SpecStudioView agent={currentAgent} currentUser={currentUser} />
+          )}
 
-            <Card>
-              <span className="text-[11px] text-zinc-500 font-medium">Attached Tools & MCPs</span>
-              <p className="text-xs font-mono font-medium text-zinc-200 mt-1">
-                {currentAgent.tools.length} Tools Configured
-              </p>
-              <p className="text-[11px] text-zinc-500 mt-0.5 truncate">
-                {currentAgent.tools.join(', ') || 'No custom tools'}
-              </p>
-            </Card>
+          {activePlanTab === 'tools' && (
+            <AgentToolsView
+              agent={currentAgent}
+              currentUser={currentUser}
+              isEditable={isEditable}
+              onUpdateAgent={handleUpdateAgentState}
+            />
+          )}
 
-            <Card>
-              <span className="text-[11px] text-zinc-500 font-medium">Ownership & RBAC</span>
-              <p className="text-xs font-medium text-zinc-200 mt-1">
-                Group: {currentAgent.ownerGroup}
-              </p>
-              <p className="text-[11px] text-zinc-500 mt-0.5">
-                Permission: {perm.permission} ({perm.reason})
-              </p>
-            </Card>
-          </div>
+          {activePlanTab === 'models' && (
+            <AgentModelsView
+              agent={currentAgent}
+              currentUser={currentUser}
+              isEditable={isEditable}
+              onUpdateAgent={handleUpdateAgentState}
+            />
+          )}
 
-          {/* Quick Inference Testbench */}
-          <Card className="p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-200">Quick Prompt Testbench</span>
-              <span className="text-[11px] text-zinc-500 font-mono">POST /v1/chat/completions</span>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={quickPrompt}
-                onChange={(e) => setQuickPrompt(e.target.value)}
-                placeholder="Enter prompt..."
-                className="flex-1 bg-zinc-950 border border-zinc-800/80 rounded-lg px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus-visible:ring-1 focus-visible:ring-zinc-400"
-              />
-              <Button
-                variant="primary"
-                size="sm"
-                loading={quickTesting}
-                disabled={quickTesting || !quickPrompt.trim()}
-                onClick={handleQuickTest}
-              >
-                Send Request
-              </Button>
-            </div>
-
-            {quickResult && (
-              <div className="mt-2 p-3 bg-zinc-950 border border-zinc-800/80 rounded-lg text-xs font-mono text-zinc-300 whitespace-pre-wrap">
-                {quickResult}
-              </div>
-            )}
-          </Card>
+          {activePlanTab === 'gitops' && <GitOpsView agentName={currentAgent.name} />}
         </div>
       )}
 
-      {activeTab === 'models' && (
-        <AgentModelsView
-          agent={currentAgent}
-          currentUser={currentUser}
-          isEditable={isEditable}
-          onUpdateAgent={handleUpdateAgentState}
-        />
+      {mode === 'run' && (
+        <div>
+          {activeRunTab === 'chat' && <LiveChatView agentName={currentAgent.name} />}
+
+          {activeRunTab === 'runs' && <RunInspectorView agentName={currentAgent.name} />}
+
+          {activeRunTab === 'testbench' && <RunTestbenchView agent={currentAgent} />}
+
+          {activeRunTab === 'overview' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <Card>
+                  <span className="text-[11px] text-zinc-500 font-medium">Model Configuration</span>
+                  <p className="text-xs font-mono font-medium text-zinc-200 mt-1">
+                    Fast: {currentAgent.modelClasses.fastCheap}
+                  </p>
+                  <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
+                    Reasoning: {currentAgent.modelClasses.reasoningHeavy}
+                  </p>
+                </Card>
+
+                <Card>
+                  <span className="text-[11px] text-zinc-500 font-medium">Attached Tools &amp; MCPs</span>
+                  <p className="text-xs font-mono font-medium text-zinc-200 mt-1">
+                    {currentAgent.tools.length} Tools Configured
+                  </p>
+                  <p className="text-[11px] text-zinc-500 mt-0.5 truncate">
+                    {currentAgent.tools.join(', ') || 'No custom tools'}
+                  </p>
+                </Card>
+
+                <Card>
+                  <span className="text-[11px] text-zinc-500 font-medium">Ownership &amp; RBAC</span>
+                  <p className="text-xs font-medium text-zinc-200 mt-1">
+                    Group: {currentAgent.ownerGroup}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    Permission: {perm.permission} ({perm.reason})
+                  </p>
+                </Card>
+              </div>
+            </div>
+          )}
+        </div>
       )}
-
-      {activeTab === 'tools' && (
-        <AgentToolsView
-          agent={currentAgent}
-          currentUser={currentUser}
-          isEditable={isEditable}
-          onUpdateAgent={handleUpdateAgentState}
-        />
-      )}
-
-      {activeTab === 'spec' && (
-        <SpecStudioView
-          agent={currentAgent}
-          currentUser={currentUser}
-        />
-      )}
-
-      {activeTab === 'chat' && <LiveChatView agentName={currentAgent.name} />}
-
-      {activeTab === 'runs' && <RunInspectorView agentName={currentAgent.name} />}
-
-      {activeTab === 'gitops' && <GitOpsView agentName={currentAgent.name} />}
     </div>
   );
 };
