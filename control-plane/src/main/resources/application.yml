@@ -44,3 +44,35 @@ agentplatform:
   rag:
     qdrant-url: ${QDRANT_URL:http://localhost:6333}
     collection: agent_knowledge_base
+  auth:
+    jwt-secret: ${JWT_SECRET:platform-super-secret-jwt-signing-key-minimum-32-chars!}
+    jwt-expiration-seconds: ${JWT_EXPIRATION_SECONDS:86400}
+    static-auth:
+      enabled: ${STATIC_AUTH_ENABLED:true}
+      admin:
+        username: ${STATIC_ADMIN_USERNAME:admin}
+        password: ${STATIC_ADMIN_PASSWORD:admin123}
+        email: ${STATIC_ADMIN_EMAIL:admin@company.com}
+        name: ${STATIC_ADMIN_NAME:System Administrator}
+        is-system-admin: true
+      write:
+        username: ${STATIC_WRITE_USERNAME:writer}
+        password: ${STATIC_WRITE_PASSWORD:write123}
+        email: ${STATIC_WRITE_EMAIL:writer@company.com}
+        name: ${STATIC_WRITE_NAME:Spec Author}
+      execute:
+        username: ${STATIC_EXEC_USERNAME:executor}
+        password: ${STATIC_EXEC_PASSWORD:exec123}
+        email: ${STATIC_EXEC_EMAIL:executor@company.com}
+        name: ${STATIC_EXEC_NAME:Workflow Operator}
+      read:
+        username: ${STATIC_READ_USERNAME:reader}
+        password: ${STATIC_READ_PASSWORD:read123}
+        email: ${STATIC_READ_EMAIL:reader@company.com}
+        name: ${STATIC_READ_NAME:Platform Viewer}
+    google:
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+      redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:5173/auth/callback/google}
+      allowed-domains: ${GOOGLE_ALLOWED_DOMAINS:company.com}
+

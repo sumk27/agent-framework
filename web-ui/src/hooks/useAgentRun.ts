@@ -56,16 +56,17 @@ export function useAgentRun(agentName: string) {
   );
 
   const submitApproval = useCallback(
-    async (runId: string, approved: boolean, comments: string) => {
+    async (runId: string, approved: boolean, comments: string, modifiedArguments?: Record<string, any>) => {
       setApprovalSubmitting(true);
       try {
         await ApiClient.submitApproval(runId, {
           approved,
           comments: comments || (approved ? 'Approved by operator' : 'Rejected by operator'),
+          modifiedArguments,
         });
         toast({
           type: approved ? 'success' : 'error',
-          title: approved ? 'Action Approved' : 'Action Rejected',
+          title: approved ? (modifiedArguments ? 'Action Approved with Edits' : 'Action Approved') : 'Action Rejected',
           description: `Run ${runId} updated by operator.`,
         });
         await loadRunDetails(runId);

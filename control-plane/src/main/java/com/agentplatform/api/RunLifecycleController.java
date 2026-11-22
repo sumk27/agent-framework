@@ -8,7 +8,9 @@ import com.agentplatform.orchestration.hooks.HookExecutionEngine;
 import com.agentplatform.orchestration.hooks.PreInvocationOutcome;
 import com.agentplatform.orchestration.hooks.PreToolOutcome;
 import com.agentplatform.orchestration.hooks.StopOutcome;
+import com.agentplatform.orchestration.activity.PythonWorkerActivity;
 import com.agentplatform.orchestration.workflow.AgentWorkflow;
+import com.agentplatform.orchestration.workflow.AgentWorkflow.PendingApprovalInfo;
 import com.agentplatform.orchestration.workflow.TemporalClientProvider;
 import com.agentplatform.repository.AgentRepository;
 import com.agentplatform.repository.CheckpointStore;
@@ -45,6 +47,30 @@ public class RunLifecycleController {
     private final HookExecutionEngine hookEngine;
     private final RunResultPublisher eventPublisher;
     private final TemporalClientProvider temporalProvider;
+    private final @Nullable PythonWorkerActivity workerActivity;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public RunLifecycleController(
+            AgentRepository agentRepo,
+            RunRepository runRepo,
+            CheckpointStore checkpointStore,
+            GitOpsSyncService gitopsService,
+            SessionRouter sessionRouter,
+            HookExecutionEngine hookEngine,
+            RunResultPublisher eventPublisher,
+            TemporalClientProvider temporalProvider,
+            @org.springframework.beans.factory.annotation.Autowired(required = false)
+            @Nullable PythonWorkerActivity workerActivity) {
+        this.agentRepo = agentRepo;
+        this.runRepo = runRepo;
+        this.checkpointStore = checkpointStore;
+        this.gitopsService = gitopsService;
+        this.sessionRouter = sessionRouter;
+        this.hookEngine = hookEngine;
+        this.eventPublisher = eventPublisher;
+        this.temporalProvider = temporalProvider;
+        this.workerActivity = workerActivity;
+    }
 
     public RunLifecycleController(
             AgentRepository agentRepo,
@@ -55,14 +81,7 @@ public class RunLifecycleController {
             HookExecutionEngine hookEngine,
             RunResultPublisher eventPublisher,
             TemporalClientProvider temporalProvider) {
-        this.agentRepo = agentRepo;
-        this.runRepo = runRepo;
-        this.checkpointStore = checkpointStore;
-        this.gitopsService = gitopsService;
-        this.sessionRouter = sessionRouter;
-        this.hookEngine = hookEngine;
-        this.eventPublisher = eventPublisher;
-        this.temporalProvider = temporalProvider;
+        this(agentRepo, runRepo, checkpointStore, gitopsService, sessionRouter, hookEngine, eventPublisher, temporalProvider, null);
     }
 
     public record CreateRunRequest(
@@ -98,19 +117,67 @@ public class RunLifecycleController {
             double costUsd,
             Instant startedAt,
             @Nullable Instant completedAt,
-            List<CheckpointStore.StepCheckpoint> checkpoints) {
+            List<CheckpointStore.StepCheckpoint> checkpoints,
+            @Nullable PendingApprovalInfo pendingApproval) {
+        public RunDetailResponse(
+                String runId,
+                String tenantId,
+                String agentName,
+                String agentVersion,
+                String environment,
+                String status,
+                String engine,
+                String inputPrompt,
+                @Nullable String outputResponse,
+                int totalTokens,
+                long durationMs,
+                double costUsd,
+                Instant startedAt,
+                @Nullable Instant completedAt,
+                List<CheckpointStore.StepCheckpoint> checkpoints) {
+            this(runId, tenantId, agentName, agentVersion, environment, status, engine, inputPrompt, outputResponse,
+                    totalTokens, durationMs, costUsd, startedAt, completedAt, checkpoints, null);
+        }
     }
 
     public record ApprovalRequest(
             @Nullable String approvalId,
             boolean approved,
-            @Nullable String comments) {
+            @Nullable String comments,
+            @Nullable Map<String, Object> modifiedArguments) {
+        public ApprovalRequest(
+                @Nullable String approvalId,
+                boolean approved,
+                @Nullable String comments) {
+            this(approvalId, approved, comments, null);
+        }
     }
 
     public record ApprovalResponse(
             String runId,
             String status,
             String message) {
+    }
+
+    public record StepTestRequest(
+            @Nullable String environment,
+            @Nullable String modelClassOverride,
+            @Nullable Map<String, Object> mockInputs,
+            @Nullable String promptOverride,
+            @Nullable String userToken) {
+    }
+
+    public record StepTestResponse(
+            String agentName,
+            String stepId,
+            String executionMode,
+            boolean success,
+            @Nullable String output,
+            @Nullable String requestedTool,
+            @Nullable Map<String, Object> toolArguments,
+            int tokensUsed,
+            long latencyMs,
+            @Nullable String error) {
     }
 
     /**
@@ -292,11 +359,20 @@ public class RunLifecycleController {
         }
         RunRepository.RunRecord r = runOpt.get();
         List<CheckpointStore.StepCheckpoint> checkpoints = checkpointStore.getCheckpoints(runId);
+        com.agentplatform.orchestration.workflow.AgentWorkflow.PendingApprovalInfo pendingApproval = null;
+        if (temporalProvider.isConnected() && "WAITING_APPROVAL".equalsIgnoreCase(r.status())) {
+            try {
+                var workflow = temporalProvider.client().newWorkflowStub(
+                        com.agentplatform.orchestration.workflow.AgentWorkflow.class, "agent-run-" + runId);
+                pendingApproval = workflow.getPendingApproval();
+            } catch (Exception ignored) {
+            }
+        }
         RunDetailResponse resp = new RunDetailResponse(
                 r.runId(), r.tenantId(), r.agentName(), r.agentVersion(), r.environment(),
                 r.status(), r.engine(), r.inputPrompt(), r.outputResponse(),
                 r.totalTokens(), r.durationMs(), r.costUsd(), r.startedAt(), r.completedAt(),
-                checkpoints);
+                checkpoints, pendingApproval);
         return ResponseEntity.ok(resp);
     }
 
@@ -318,22 +394,31 @@ public class RunLifecycleController {
             try {
                 AgentWorkflow workflow = temporalProvider.client().newWorkflowStub(AgentWorkflow.class,
                         "agent-run-" + runId);
-                workflow.submitHumanApproval(runId, request.approved());
+                workflow.submitApprovalDecision(new AgentWorkflow.HumanApprovalDecision(
+                        runId,
+                        request.approved(),
+                        request.comments(),
+                        request.modifiedArguments()
+                ));
             } catch (Exception e) {
                 // workflow might not be running or already completed
             }
         }
 
         if (request.approved()) {
-            runRepo.updateRunOutcome(runId, "COMPLETED", "Approved: Action executed successfully", 150, 450, 0.003);
+            String approvedMsg = request.modifiedArguments() != null && !request.modifiedArguments().isEmpty()
+                    ? "Approved with modifications: " + request.modifiedArguments()
+                    : "Approved: Action executed successfully";
+            runRepo.updateRunOutcome(runId, "COMPLETED", approvedMsg, 150, 450, 0.003);
             checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
                     runId, 3, "human_approved", "{\"approved\":true,\"comments\":\""
-                            + (request.comments() != null ? request.comments() : "") + "\"}",
+                            + (request.comments() != null ? request.comments() : "") + "\",\"modified\":"
+                            + (request.modifiedArguments() != null ? "true" : "false") + "}",
                     "[]", Instant.now()));
             eventPublisher.publishRunResult(new ExecutionEventRecord(
                     UUID.randomUUID().toString(), runId, runOpt.get().tenantId(), runOpt.get().agentName(),
                     runOpt.get().agentVersion(), runOpt.get().environment(), "COMPLETED", runOpt.get().inputPrompt(),
-                    "Approved: Action executed successfully", 150, 450, 0.003, null, Instant.now(),
+                    approvedMsg, 150, 450, 0.003, null, Instant.now(),
                     Map.of("humanApproval", "true")));
             return ResponseEntity
                     .ok(new ApprovalResponse(runId, "COMPLETED", "Human approval granted and workflow completed."));
@@ -350,6 +435,76 @@ public class RunLifecycleController {
                     rejectMsg, 50, 200, 0.001, rejectMsg, Instant.now(),
                     Map.of("humanApproval", "false")));
             return ResponseEntity.ok(new ApprovalResponse(runId, "REJECTED", "Human operator rejected the action."));
+        }
+    }
+
+    /**
+     * Isolated Step Testing REPL (Retool-style Canvas Step Test).
+     * Dispatches mock inputs directly to a single step without executing prior DAG steps.
+     */
+    @PostMapping("/agents/{name}/steps/{stepId}/test")
+    public ResponseEntity<StepTestResponse> testStep(
+            @PathVariable("name") String agentName,
+            @PathVariable("stepId") String stepId,
+            @RequestBody StepTestRequest request) {
+        String activeProdVersion = gitopsService.getProdHead(agentName)
+                .map(GitOpsSyncService.ProdHead::currentVersion)
+                .orElse("1.0.0");
+        Optional<AgentSpec> specOpt = agentRepo.getSpec("default-tenant", agentName, activeProdVersion);
+        if (specOpt.isEmpty()) {
+            specOpt = gitopsService.getDevBranch(agentName, "main");
+        }
+        if (specOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new StepTestResponse(
+                    agentName, stepId, "UNKNOWN", false, null, null, null, 0, 0,
+                    "Agent '" + agentName + "' not found"));
+        }
+
+        AgentSpec spec = specOpt.get();
+        Optional<com.agentplatform.spec.model.StepDef> stepOpt = spec.steps().stream()
+                .filter(s -> s.id().equals(stepId))
+                .findFirst();
+
+        if (stepOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new StepTestResponse(
+                    agentName, stepId, "UNKNOWN", false, null, null, null, 0, 0,
+                    "Step '" + stepId + "' not found in agent '" + agentName + "'"));
+        }
+
+        com.agentplatform.spec.model.StepDef step = stepOpt.get();
+        if (workerActivity == null) {
+            return ResponseEntity.ok(new StepTestResponse(
+                    agentName, stepId, step.directTool() != null ? "DIRECT_TOOL" : "MODEL_STEP",
+                    true, "Dry-run: workerActivity not wired in standalone mode", null, null, 0, 1, null));
+        }
+
+        long start = System.currentTimeMillis();
+        String testRunId = "test_" + UUID.randomUUID().toString().substring(0, 8);
+
+        if (step.directTool() != null && !step.directTool().isBlank()) {
+            Map<String, Object> args = request.mockInputs() != null ? request.mockInputs() : Map.of();
+            var toolReq = new com.agentplatform.orchestration.activity.PythonWorkerActivity.ToolExecutionRequest(
+                    testRunId, step.directTool(), args, "tester", request.userToken() != null ? request.userToken() : "");
+            var toolRes = workerActivity.executeTool(toolReq);
+            long latency = System.currentTimeMillis() - start;
+            return ResponseEntity.ok(new StepTestResponse(
+                    agentName, stepId, "DIRECT_TOOL", toolRes.success(),
+                    toolRes.output() != null ? toolRes.output().toString() : null,
+                    null, null, 0, latency, toolRes.error()));
+        } else {
+            String modelClass = request.modelClassOverride() != null ? request.modelClassOverride()
+                    : (step.modelClass() != null ? step.modelClass() : "FAST_CHEAP");
+            String prompt = request.promptOverride() != null ? request.promptOverride()
+                    : (step.systemPrompt() != null ? step.systemPrompt() + "\nInputs: " + request.mockInputs() : "Test input: " + request.mockInputs());
+
+            var stepReq = new com.agentplatform.orchestration.activity.PythonWorkerActivity.StepExecutionRequest(
+                    testRunId, agentName, stepId, modelClass, prompt, request.userToken() != null ? request.userToken() : "");
+            var stepRes = workerActivity.executeModelStep(stepReq);
+            long latency = System.currentTimeMillis() - start;
+            return ResponseEntity.ok(new StepTestResponse(
+                    agentName, stepId, "MODEL_STEP", stepRes.isSuccess(),
+                    stepRes.outputContent(), stepRes.requestedToolName(), stepRes.toolArguments(),
+                    stepRes.tokensUsed(), latency, stepRes.isSuccess() ? null : "Model step failed"));
         }
     }
 

@@ -338,6 +338,206 @@ public class GitOpsController {
         }
     }
 
+    public record AgentSpecDiff(
+        String agentName,
+        String sourceBranch,
+        String targetBranch,
+        String sourceVersion,
+        String targetVersion,
+        boolean hasChanges,
+        List<String> diffLines,
+        DiffSummary summary
+    ) {}
+
+    public record DiffSummary(
+        int stepsAdded,
+        int stepsRemoved,
+        int stepsModified,
+        boolean modelChanged,
+        boolean instructionsChanged,
+        boolean toolsChanged,
+        boolean hooksChanged
+    ) {}
+
+    /**
+     * Pre-Promotion Visual Git Diff API (Retool-inspired).
+     * Compares an agent specification on a feature/dev branch against the active production baseline.
+     */
+    @GetMapping("/agents/{name}/diff")
+    public ResponseEntity<?> getAgentDiff(
+        @PathVariable("name") String agentName,
+        @RequestParam(value = "sourceBranch", required = false) @Nullable String sourceBranch,
+        @RequestParam(value = "targetBranch", required = false) @Nullable String targetBranch,
+        @RequestParam(value = "tenantId", required = false) @Nullable String tenantId
+    ) {
+        String resolvedTenant = (tenantId != null && !tenantId.isBlank()) ? tenantId : "default-tenant";
+        String resolvedSourceBranch = (sourceBranch != null && !sourceBranch.isBlank()) ? sourceBranch : "dev";
+        String resolvedTargetBranch = (targetBranch != null && !targetBranch.isBlank()) ? targetBranch : "main";
+
+        // 1. Resolve source spec from dev branch or repo
+        Optional<AgentSpec> sourceOpt = gitopsService.getDevBranch(agentName, resolvedSourceBranch);
+        if (sourceOpt.isEmpty()) {
+            sourceOpt = agentRepo.getSpec(resolvedTenant, agentName, resolvedSourceBranch);
+        }
+        if (sourceOpt.isEmpty()) {
+            List<AgentSpec> all = agentRepo.listAllSpecs(resolvedTenant);
+            sourceOpt = all.stream().filter(s -> s.metadata().name().equalsIgnoreCase(agentName)).findFirst();
+        }
+
+        if (sourceOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                "error", "SOURCE_SPEC_NOT_FOUND",
+                "message", "Source specification for agent '" + agentName + "' on branch '" + resolvedSourceBranch + "' was not found."
+            ));
+        }
+
+        AgentSpec sourceSpec = sourceOpt.get();
+
+        // 2. Resolve target production baseline spec
+        Optional<AgentSpec> targetOpt = Optional.empty();
+        String activeProdVersion = gitopsService.getProdHead(agentName)
+            .map(GitOpsSyncService.ProdHead::currentVersion)
+            .orElse(null);
+
+        if (activeProdVersion != null) {
+            targetOpt = agentRepo.getSpec(resolvedTenant, agentName, activeProdVersion);
+        }
+        if (targetOpt.isEmpty()) {
+            targetOpt = gitopsService.getDevBranch(agentName, resolvedTargetBranch);
+        }
+        if (targetOpt.isEmpty() && activeProdVersion != null) {
+            targetOpt = agentRepo.getSpec(resolvedTenant, agentName, "1.0.0");
+        }
+
+        if (targetOpt.isEmpty()) {
+            try {
+                String sourceYaml = SpecParser.toYaml(sourceSpec);
+                List<String> lines = Arrays.stream(sourceYaml.split("\\R"))
+                    .map(l -> "+ " + l)
+                    .toList();
+                boolean hasTools = sourceSpec.tools() != null && (
+                    !sourceSpec.tools().local().isEmpty() ||
+                    !sourceSpec.tools().mcp().isEmpty() ||
+                    !sourceSpec.tools().http().isEmpty() ||
+                    !sourceSpec.tools().catalog().isEmpty()
+                );
+                DiffSummary summary = new DiffSummary(
+                    sourceSpec.steps().size(), 0, 0,
+                    !sourceSpec.modelClasses().isEmpty(),
+                    sourceSpec.instructions() != null,
+                    hasTools,
+                    sourceSpec.hooks() != null
+                );
+                return ResponseEntity.ok(new AgentSpecDiff(
+                    agentName, resolvedSourceBranch, resolvedTargetBranch,
+                    sourceSpec.metadata().version(), "NONE", true, lines, summary
+                ));
+            } catch (Exception e) {
+                return ResponseEntity.internalServerError().body(Map.of(
+                    "error", "DIFF_GENERATION_FAILED",
+                    "message", e.getMessage() != null ? e.getMessage() : "Unknown error"
+                ));
+            }
+        }
+
+        AgentSpec targetSpec = targetOpt.get();
+
+        try {
+            String sourceYaml = SpecParser.toYaml(sourceSpec);
+            String targetYaml = SpecParser.toYaml(targetSpec);
+
+            List<String> targetLines = Arrays.asList(targetYaml.split("\\R"));
+            List<String> sourceLines = Arrays.asList(sourceYaml.split("\\R"));
+
+            List<String> diffLines = computeLineDiff(targetLines, sourceLines);
+            boolean hasChanges = diffLines.stream().anyMatch(l -> l.startsWith("+ ") || l.startsWith("- "));
+
+            Map<String, com.agentplatform.spec.model.StepDef> targetStepMap = new HashMap<>();
+            for (var s : targetSpec.steps()) {
+                targetStepMap.put(s.id(), s);
+            }
+            Map<String, com.agentplatform.spec.model.StepDef> sourceStepMap = new HashMap<>();
+            for (var s : sourceSpec.steps()) {
+                sourceStepMap.put(s.id(), s);
+            }
+
+            int stepsAdded = 0;
+            int stepsRemoved = 0;
+            int stepsModified = 0;
+
+            for (var s : sourceSpec.steps()) {
+                if (!targetStepMap.containsKey(s.id())) {
+                    stepsAdded++;
+                } else if (!targetStepMap.get(s.id()).equals(s)) {
+                    stepsModified++;
+                }
+            }
+            for (var s : targetSpec.steps()) {
+                if (!sourceStepMap.containsKey(s.id())) {
+                    stepsRemoved++;
+                }
+            }
+
+            boolean modelChanged = !Objects.equals(sourceSpec.modelClasses(), targetSpec.modelClasses());
+            boolean instructionsChanged = !Objects.equals(sourceSpec.instructions(), targetSpec.instructions());
+            boolean toolsChanged = !Objects.equals(sourceSpec.tools(), targetSpec.tools());
+            boolean hooksChanged = !Objects.equals(sourceSpec.hooks(), targetSpec.hooks());
+
+            DiffSummary summary = new DiffSummary(
+                stepsAdded, stepsRemoved, stepsModified,
+                modelChanged, instructionsChanged, toolsChanged, hooksChanged
+            );
+
+            AgentSpecDiff diff = new AgentSpecDiff(
+                agentName, resolvedSourceBranch, resolvedTargetBranch,
+                sourceSpec.metadata().version(), targetSpec.metadata().version(),
+                hasChanges, diffLines, summary
+            );
+
+            return ResponseEntity.ok(diff);
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of(
+                "error", "DIFF_GENERATION_FAILED",
+                "message", e.getMessage() != null ? e.getMessage() : "Failed to compute spec diff"
+            ));
+        }
+    }
+
+    public static List<String> computeLineDiff(List<String> targetLines, List<String> sourceLines) {
+        int m = targetLines.size();
+        int n = sourceLines.size();
+        int[][] dp = new int[m + 1][n + 1];
+
+        for (int i = 0; i < m; i++) {
+            for (int j = 0; j < n; j++) {
+                if (targetLines.get(i).equals(sourceLines.get(j))) {
+                    dp[i + 1][j + 1] = dp[i][j] + 1;
+                } else {
+                    dp[i + 1][j + 1] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+                }
+            }
+        }
+
+        List<String> diff = new ArrayList<>();
+        int i = m;
+        int j = n;
+        while (i > 0 || j > 0) {
+            if (i > 0 && j > 0 && targetLines.get(i - 1).equals(sourceLines.get(j - 1))) {
+                diff.add("  " + targetLines.get(i - 1));
+                i--;
+                j--;
+            } else if (j > 0 && (i == 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+                diff.add("+ " + sourceLines.get(j - 1));
+                j--;
+            } else if (i > 0) {
+                diff.add("- " + targetLines.get(i - 1));
+                i--;
+            }
+        }
+        Collections.reverse(diff);
+        return diff;
+    }
+
     /**
      * Query Deployment Status for an Agent.
      */

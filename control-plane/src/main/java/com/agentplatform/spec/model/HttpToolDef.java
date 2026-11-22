@@ -44,13 +44,33 @@ public record HttpToolDef(
     int timeoutSeconds,
 
     @JsonProperty("requireApproval")
-    boolean requireApproval
+    boolean requireApproval,
+
+    @JsonProperty("approvalSchema")
+    @Nullable Map<String, Object> approvalSchema
 ) {
+    public HttpToolDef(
+        String name,
+        String description,
+        String method,
+        String url,
+        @Nullable Map<String, String> headers,
+        @Nullable Map<String, String> queryParams,
+        @Nullable String bodyTemplate,
+        @Nullable Map<String, Object> parametersSchema,
+        @Nullable String authCredentialKeyRef,
+        int timeoutSeconds,
+        boolean requireApproval
+    ) {
+        this(name, description, method, url, headers, queryParams, bodyTemplate, parametersSchema, authCredentialKeyRef, timeoutSeconds, requireApproval, null);
+    }
+
     public HttpToolDef {
         method = (method == null || method.isBlank()) ? "GET" : method.toUpperCase();
         timeoutSeconds = timeoutSeconds <= 0 ? 30 : timeoutSeconds;
         headers = headers == null ? Map.of() : Map.copyOf(headers);
         queryParams = queryParams == null ? Map.of() : Map.copyOf(queryParams);
         parametersSchema = parametersSchema == null ? Map.of() : Map.copyOf(parametersSchema);
+        approvalSchema = approvalSchema == null ? null : Map.copyOf(approvalSchema);
     }
 }

@@ -30,10 +30,28 @@ public record LocalToolDef(
 
     @JsonProperty("healthCheckEntrypoint")
     @org.jspecify.annotations.Nullable
-    String healthCheckEntrypoint
+    String healthCheckEntrypoint,
+
+    @JsonProperty("approvalSchema")
+    @org.jspecify.annotations.Nullable
+    Map<String, Object> approvalSchema
 ) {
+    public LocalToolDef(
+        String name,
+        String entrypoint,
+        String inlineCode,
+        String description,
+        Map<String, Object> parametersSchema,
+        boolean requireApproval,
+        int timeoutSeconds,
+        @org.jspecify.annotations.Nullable String healthCheckEntrypoint
+    ) {
+        this(name, entrypoint, inlineCode, description, parametersSchema, requireApproval, timeoutSeconds, healthCheckEntrypoint, null);
+    }
+
     public LocalToolDef {
         parametersSchema = parametersSchema == null ? Map.of() : Map.copyOf(parametersSchema);
+        approvalSchema = approvalSchema == null ? null : Map.copyOf(approvalSchema);
         timeoutSeconds = timeoutSeconds <= 0 ? 30 : timeoutSeconds;
     }
 }

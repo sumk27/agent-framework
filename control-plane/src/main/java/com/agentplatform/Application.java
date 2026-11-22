@@ -359,18 +359,110 @@ public class Application {
     }
 
     @Bean
-    public com.agentplatform.orchestration.workflow.TemporalClientProvider temporalClientProvider(
-            @Value("${agentplatform.orchestration.temporal-target:localhost:7233}") String temporalTarget,
+    public com.agentplatform.orchestration.activity.PythonWorkerActivity pythonWorkerActivity(
             @Value("${agentplatform.worker.endpoints:http://localhost:8000}") String workerEndpoints,
             com.agentplatform.orchestration.activity.RemoteWorkerClient workerClient,
             com.agentplatform.llm.LLMProviderService llmService,
             com.agentplatform.security.tokenbroker.TokenBroker tokenBroker,
             com.agentplatform.repository.PlatformStorage storage) {
         String primaryWorker = workerEndpoints.split(",")[0].trim();
-        com.agentplatform.orchestration.activity.PythonWorkerActivityImpl activity =
-                new com.agentplatform.orchestration.activity.PythonWorkerActivityImpl(
-                        workerClient, primaryWorker, llmService, tokenBroker, storage);
+        return new com.agentplatform.orchestration.activity.PythonWorkerActivityImpl(
+                workerClient, primaryWorker, llmService, tokenBroker, storage);
+    }
+
+    @Bean
+    public com.agentplatform.orchestration.workflow.TemporalClientProvider temporalClientProvider(
+            @Value("${agentplatform.orchestration.temporal-target:localhost:7233}") String temporalTarget,
+            com.agentplatform.orchestration.activity.PythonWorkerActivity activity) {
         return com.agentplatform.orchestration.workflow.TemporalClientProvider.create(temporalTarget, activity);
+    }
+
+    @Bean
+    public com.agentplatform.security.auth.UserRepository userRepository() {
+        return new com.agentplatform.security.auth.InMemoryUserRepository();
+    }
+
+    @Bean
+    public com.agentplatform.security.auth.PlatformTokenService platformTokenService(
+            PlatformProperties properties) {
+        var authProps = properties.auth();
+        String secret = authProps != null ? authProps.jwtSecret() : "default-development-jwt-signing-secret-change-in-production-32bytes";
+        long exp = authProps != null ? authProps.jwtExpirationSeconds() : 86400;
+        return new com.agentplatform.security.auth.PlatformTokenService(secret, exp, null);
+    }
+
+    @Bean
+    public com.agentplatform.security.auth.GoogleOAuthProvider googleOAuthProvider(
+            PlatformProperties properties) {
+        var authProps = properties.auth();
+        var googleProps = authProps != null ? authProps.google() : null;
+        String clientId = googleProps != null ? googleProps.clientId() : "";
+        String clientSecret = googleProps != null ? googleProps.clientSecret() : "";
+        String redirectUri = googleProps != null ? googleProps.redirectUri() : "http://localhost:5173/auth/callback/google";
+        var allowedDomains = googleProps != null ? googleProps.allowedDomains() : java.util.List.<String>of();
+        var adminEmails = googleProps != null ? googleProps.adminEmails() : java.util.List.<String>of();
+        var defaultGroups = googleProps != null ? googleProps.defaultGroups() : java.util.List.<String>of("operator");
+        return new com.agentplatform.security.auth.GoogleOAuthProvider(
+            clientId, clientSecret, redirectUri, allowedDomains, adminEmails, defaultGroups, null, null
+        );
+    }
+
+    @Bean
+    public com.agentplatform.security.auth.StaticAuthProvider staticAuthProvider(PlatformProperties properties) {
+        var authProps = properties.auth();
+        var staticProps = authProps != null ? authProps.staticAuth() : null;
+        if (staticProps == null) {
+            staticProps = new com.agentplatform.config.PlatformProperties.StaticAuth(
+                true, null, null, null, null
+            );
+        }
+        return new com.agentplatform.security.auth.StaticAuthProvider(staticProps);
+    }
+
+    @Bean
+    public com.agentplatform.security.auth.IdentityProviderRegistry identityProviderRegistry(
+            com.agentplatform.security.auth.GoogleOAuthProvider googleProvider,
+            com.agentplatform.security.auth.StaticAuthProvider staticAuthProvider,
+            PlatformProperties properties) {
+        var registry = new com.agentplatform.security.auth.IdentityProviderRegistry();
+        registry.registerProvider(googleProvider);
+        registry.registerProvider(staticAuthProvider);
+
+        var authProps = properties.auth();
+        if (authProps != null && authProps.providers() != null) {
+            for (var entry : authProps.providers().entrySet()) {
+                String providerId = entry.getKey();
+                var p = entry.getValue();
+                registry.registerProvider(new com.agentplatform.security.auth.GenericOIDCProvider(
+                    providerId,
+                    providerId.toUpperCase(java.util.Locale.ROOT),
+                    p.clientId(),
+                    p.clientSecret(),
+                    p.authorizationEndpoint(),
+                    p.tokenEndpoint(),
+                    p.userinfoEndpoint(),
+                    p.defaultGroups(),
+                    null,
+                    null
+                ));
+            }
+        }
+        return registry;
+    }
+
+    @Bean
+    public com.agentplatform.security.auth.UserManagementService userManagementService(
+            com.agentplatform.security.auth.UserRepository userRepository,
+            com.agentplatform.security.auth.IdentityProviderRegistry providerRegistry,
+            com.agentplatform.security.auth.PlatformTokenService tokenService,
+            PlatformProperties properties) {
+        var authProps = properties.auth();
+        var googleProps = authProps != null ? authProps.google() : null;
+        var adminEmails = googleProps != null ? googleProps.adminEmails() : java.util.List.<String>of("admin@company.com");
+        var defaultGroups = googleProps != null ? googleProps.defaultGroups() : java.util.List.<String>of("operator");
+        return new com.agentplatform.security.auth.UserManagementService(
+            userRepository, providerRegistry, tokenService, adminEmails, defaultGroups
+        );
     }
 }
 

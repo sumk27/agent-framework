@@ -11,6 +11,7 @@ import com.agentplatform.spec.model.HooksConfig;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.common.RetryOptions;
 import io.temporal.workflow.Workflow;
+import org.jspecify.annotations.Nullable;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -24,7 +25,10 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
     private String currentStatus = "INITIALIZING";
     private Boolean isApproved = null;
+    private @Nullable HumanApprovalDecision pendingApprovalDecision = null;
+    private @Nullable PendingApprovalInfo pendingApproval = null;
     private int totalTokensAccumulated = 0;
+    private @Nullable StateTree stateTree = null;
     private final PythonWorkerActivity activity;
     private final HookExecutionEngine hookEngine;
     private final HooksConfig hooksConfig;
@@ -93,6 +97,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
         String currentPrompt = effectivePrompt;
         String finalOutput = "";
+        this.stateTree = new StateTree(runId, agentName, userId, userToken, null);
 
         // 2. Execute DAG Steps with Step-Level Models, Tool Whitelisting & Feedback Loops
         PythonWorkerActivity.StepPlan currentStep = steps.getFirst();
@@ -110,7 +115,11 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                 String toolName = currentStep.directTool();
                 currentStatus = "EXECUTING_DIRECT_TOOL_" + toolName;
 
-                Map<String, Object> toolArgs = Map.of("input", currentPrompt);
+                String resolvedPrompt = this.stateTree != null ? this.stateTree.resolveText(currentPrompt) : currentPrompt;
+                Map<String, Object> toolArgs = Map.of("input", resolvedPrompt);
+                if (this.stateTree != null) {
+                    toolArgs = this.stateTree.resolveMap(toolArgs);
+                }
                 PreToolOutcome preToolOutcome = hookEngine.evaluatePreTool(hooksConfig, toolName, toolArgs);
                 switch (preToolOutcome) {
                     case PreToolOutcome.Denied(var reason) -> {
@@ -119,12 +128,20 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                     }
                     case PreToolOutcome.RequiresApproval(var reason) -> {
                         currentStatus = "WAITING_APPROVAL";
+                        this.pendingApproval = new PendingApprovalInfo(runId, toolName, toolArgs, null, System.currentTimeMillis());
                         boolean signalReceived = awaitApproval(Duration.ofHours(24));
                         if (!signalReceived || !Boolean.TRUE.equals(isApproved)) {
+                            this.pendingApproval = null;
                             currentStatus = "REJECTED";
                             return new WorkflowExecutionResult(runId, "REJECTED", "Tool execution was rejected: " + reason, totalTokensAccumulated, null);
                         }
+                        if (pendingApprovalDecision != null && pendingApprovalDecision.modifiedArguments() != null && !pendingApprovalDecision.modifiedArguments().isEmpty()) {
+                            toolArgs = new HashMap<>(toolArgs);
+                            toolArgs.putAll(pendingApprovalDecision.modifiedArguments());
+                        }
                         this.isApproved = null;
+                        this.pendingApprovalDecision = null;
+                        this.pendingApproval = null;
                         currentStatus = "RUNNING";
                     }
                     case PreToolOutcome.Rewritten(var modifiedArgs) -> toolArgs = modifiedArgs;
@@ -143,10 +160,19 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                 PostToolOutcome postToolOutcome = hookEngine.evaluatePostTool(hooksConfig, toolName, toolResult.output() != null ? toolResult.output().toString() : "");
                 ToolOutputVirtualizer.VirtualizedOutput virtualized = outputVirtualizer.virtualize(toolName, runId, postToolOutcome.sanitizedOutput());
                 stepOutput = virtualized.displayedOutput();
+                if (this.stateTree != null) {
+                    this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput);
+                }
                 finalOutput = stepOutput;
             } else {
-                if (currentStep.systemPrompt() != null && !currentPrompt.contains(currentStep.systemPrompt())) {
-                    currentPrompt = currentStep.systemPrompt() + "\n\n" + currentPrompt;
+                if (currentStep.systemPrompt() != null) {
+                    String sysPrompt = this.stateTree != null ? this.stateTree.resolveText(currentStep.systemPrompt()) : currentStep.systemPrompt();
+                    if (!currentPrompt.contains(sysPrompt)) {
+                        currentPrompt = sysPrompt + "\n\n" + currentPrompt;
+                    }
+                }
+                if (this.stateTree != null) {
+                    currentPrompt = this.stateTree.resolveText(currentPrompt);
                 }
 
                 int currentTurn = 0;
@@ -172,6 +198,9 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                     if (stepResult.requiresToolCall()) {
                         String toolName = stepResult.requestedToolName();
                         Map<String, Object> toolArguments = stepResult.toolArguments();
+                        if (this.stateTree != null) {
+                            toolArguments = this.stateTree.resolveMap(toolArguments);
+                        }
 
                         // Pre-Tool Hook Interception
                         PreToolOutcome preToolOutcome = hookEngine.evaluatePreTool(hooksConfig, toolName, toolArguments);
@@ -199,17 +228,28 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
                         if (requiresApproval) {
                             currentStatus = "WAITING_APPROVAL";
+                            this.pendingApproval = new PendingApprovalInfo(runId, toolName, toolArguments, null, System.currentTimeMillis());
                             // Await external Human Signal (up to 24 hours)
                             boolean signalReceived = awaitApproval(Duration.ofHours(24));
 
                             if (!signalReceived || !Boolean.TRUE.equals(isApproved)) {
+                                this.pendingApproval = null;
                                 currentStatus = "REJECTED";
                                 return new WorkflowExecutionResult(
                                     runId, "REJECTED", "Tool execution was rejected by human operator", totalTokensAccumulated, null
                                 );
                             }
+
+                            // Retool-style: Apply human parameter modifications if provided!
+                            if (pendingApprovalDecision != null && pendingApprovalDecision.modifiedArguments() != null && !pendingApprovalDecision.modifiedArguments().isEmpty()) {
+                                toolArguments = new HashMap<>(toolArguments);
+                                toolArguments.putAll(pendingApprovalDecision.modifiedArguments());
+                            }
+
                             // Reset approval state for subsequent tool turns in the reasoning loop
                             this.isApproved = null;
+                            this.pendingApprovalDecision = null;
+                            this.pendingApproval = null;
                             currentStatus = "RUNNING";
                         }
 
@@ -249,6 +289,9 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                             }
                         }
                         finalOutput = stepOutput;
+                        if (this.stateTree != null) {
+                            this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput);
+                        }
                         break;
                     }
                 }
@@ -312,7 +355,18 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
     @Override
     public void submitHumanApproval(String approvalId, boolean approved) {
-        this.isApproved = approved;
+        submitApprovalDecision(new HumanApprovalDecision(approvalId, approved, null, null));
+    }
+
+    @Override
+    public void submitApprovalDecision(HumanApprovalDecision decision) {
+        this.pendingApprovalDecision = decision;
+        this.isApproved = decision.approved();
+    }
+
+    @Override
+    public @Nullable PendingApprovalInfo getPendingApproval() {
+        return pendingApproval;
     }
 
     @Override
@@ -320,12 +374,17 @@ public class AgentWorkflowImpl implements AgentWorkflow {
         return currentStatus;
     }
 
+    @Override
+    public Map<String, Object> getStateTreeSnapshot() {
+        return stateTree != null ? stateTree.getSnapshot() : Map.of();
+    }
+
     private boolean awaitApproval(Duration timeout) {
         try {
             return Workflow.await(timeout, () -> isApproved != null);
         } catch (Throwable e) {
             // Direct POJO unit test execution or simulation outside Temporal workflow thread
-            long deadline = System.currentTimeMillis() + Math.min(timeout.toMillis(), 1000);
+            long deadline = System.currentTimeMillis() + Math.min(timeout.toMillis(), 10000);
             while (System.currentTimeMillis() < deadline && isApproved == null) {
                 try {
                     Thread.sleep(20);

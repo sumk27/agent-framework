@@ -51,6 +51,12 @@ export interface UserProfile {
   email: string;
   groups: string[];
   isSystemAdmin: boolean;
+  avatarUrl?: string | null;
+  provider?: string;
+  status?: 'ACTIVE' | 'SUSPENDED';
+  tenantId?: string;
+  createdAt?: string;
+  lastLoginAt?: string;
 }
 
 export const USER_PROFILES: UserProfile[] = [

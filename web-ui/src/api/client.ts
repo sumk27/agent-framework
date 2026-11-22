@@ -27,13 +27,51 @@ import {
   EvaluateAuthRequest,
   EvaluateAuthResponse,
   GitSyncReport,
+  StepTestRequest,
+  StepTestResponse,
+  AgentSpecDiff,
+  AuthProviderInfo,
+  UserAccount,
+  AuthResponse,
+  AuthorizationUrlResponse,
+  TokenExchangeRequest,
 } from './types';
 import { AgentDefinition } from './agents';
 
 const BASE_URL = ''; // Uses Vite proxy or Nginx proxy (/v1/...)
 const WORKER_URL = '/worker'; // Proxies to python-worker-1 in Docker or localhost:8001 in Vite
+const TOKEN_STORAGE_KEY = 'agentplatform_jwt_token';
 
 export class ApiClient {
+  static getAuthToken(): string | null {
+    try {
+      return localStorage.getItem(TOKEN_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  static setAuthToken(token: string | null): void {
+    try {
+      if (token) {
+        localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      } else {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  static getAuthHeaders(): Record<string, string> {
+    const token = ApiClient.getAuthToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
+  }
+
   static async getAgents(tenantId = 'default-tenant'): Promise<AgentDefinition[]> {
     const res = await fetch(`${BASE_URL}/v1/agents?tenantId=${encodeURIComponent(tenantId)}`);
     if (!res.ok) {
@@ -190,6 +228,43 @@ export class ApiClient {
     const res = await fetch(`${BASE_URL}/v1/agents/${agentName}/deployments`);
     if (!res.ok) {
       throw new Error(`Failed to load deployments (${res.status})`);
+    }
+    return res.json();
+  }
+
+  static async getAgentDiff(
+    agentName: string,
+    sourceBranch = 'dev',
+    targetBranch = 'main'
+  ): Promise<AgentSpecDiff> {
+    const params = new URLSearchParams({
+      sourceBranch,
+      targetBranch,
+    });
+    const res = await fetch(`${BASE_URL}/v1/agents/${encodeURIComponent(agentName)}/diff?${params.toString()}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: res.statusText }));
+      throw new Error(err.message || `Failed to fetch spec diff (${res.status})`);
+    }
+    return res.json();
+  }
+
+  static async testStep(
+    agentName: string,
+    stepId: string,
+    req: StepTestRequest
+  ): Promise<StepTestResponse> {
+    const res = await fetch(
+      `${BASE_URL}/v1/agents/${encodeURIComponent(agentName)}/steps/${encodeURIComponent(stepId)}/test`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+      }
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: res.statusText }));
+      throw new Error(err.message || `Step test failed (${res.status})`);
     }
     return res.json();
   }
@@ -592,4 +667,163 @@ export class ApiClient {
     if (!res.ok) return [];
     return res.json();
   }
+
+  // =========================================================================
+  // Pluggable Authentication & Identity Provider API
+  // =========================================================================
+
+  static async getAuthProviders(): Promise<AuthProviderInfo[]> {
+    try {
+      const res = await fetch(`${BASE_URL}/v1/auth/providers`, {
+        headers: ApiClient.getAuthHeaders(),
+      });
+      if (!res.ok) return [];
+      return res.json();
+    } catch {
+      return [];
+    }
+  }
+
+  static async getAuthorizationUrl(
+    provider: string,
+    redirectUri?: string,
+    state?: string
+  ): Promise<AuthorizationUrlResponse> {
+    const params = new URLSearchParams();
+    if (redirectUri) params.set('redirectUri', redirectUri);
+    if (state) params.set('state', state);
+    const query = params.toString() ? `?${params.toString()}` : '';
+    const res = await fetch(`${BASE_URL}/v1/auth/providers/${encodeURIComponent(provider)}/url${query}`, {
+      headers: ApiClient.getAuthHeaders(),
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to get authorization url for ${provider}: ${err}`);
+    }
+    return res.json();
+  }
+
+  static async exchangeToken(
+    provider: string,
+    credential: string,
+    redirectUri?: string,
+    tenantId = 'default-tenant'
+  ): Promise<AuthResponse> {
+    const res = await fetch(`${BASE_URL}/v1/auth/token/${encodeURIComponent(provider)}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        credential,
+        redirectUri,
+        tenantId,
+      }),
+    });
+    if (!res.ok) {
+      let errorMsg = `Authentication failed (${res.status})`;
+      try {
+        const data = await res.json();
+        if (data.message) errorMsg = data.message;
+      } catch {
+        // ignore
+      }
+      throw new Error(errorMsg);
+    }
+    const data: AuthResponse = await res.json();
+    if (data.token) {
+      ApiClient.setAuthToken(data.token);
+    }
+    return data;
+  }
+
+  static async getCurrentUser(tenantId?: string): Promise<UserAccount | null> {
+    const token = ApiClient.getAuthToken();
+    if (!token) return null;
+    const headers: Record<string, string> = {
+      'Authorization': `Bearer ${token}`,
+    };
+    if (tenantId) {
+      headers['X-Tenant-ID'] = tenantId;
+    }
+    try {
+      const res = await fetch(`${BASE_URL}/v1/auth/me`, { headers });
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          ApiClient.setAuthToken(null);
+        }
+        return null;
+      }
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  // =========================================================================
+  // Enterprise User Management API
+  // =========================================================================
+
+  static async listUsers(tenantId = 'default-tenant'): Promise<UserAccount[]> {
+    try {
+      const res = await fetch(`${BASE_URL}/v1/users?tenantId=${encodeURIComponent(tenantId)}`, {
+        headers: ApiClient.getAuthHeaders(),
+      });
+      if (!res.ok) return [];
+      return res.json();
+    } catch {
+      return [];
+    }
+  }
+
+  static async updateUserGroups(
+    userId: string,
+    groups: string[],
+    tenantId = 'default-tenant'
+  ): Promise<{ status: string; userId: string; groups: string[] }> {
+    const res = await fetch(
+      `${BASE_URL}/v1/users/${encodeURIComponent(userId)}/groups?tenantId=${encodeURIComponent(tenantId)}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...ApiClient.getAuthHeaders(),
+        },
+        body: JSON.stringify({ groups }),
+      }
+    );
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to update user groups: ${err}`);
+    }
+    return res.json();
+  }
+
+  static async updateUserStatus(
+    userId: string,
+    status: 'ACTIVE' | 'SUSPENDED',
+    tenantId = 'default-tenant'
+  ): Promise<{ status: string; userId: string; accountStatus: string }> {
+    const res = await fetch(
+      `${BASE_URL}/v1/users/${encodeURIComponent(userId)}/status?tenantId=${encodeURIComponent(tenantId)}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...ApiClient.getAuthHeaders(),
+        },
+        body: JSON.stringify({ status }),
+      }
+    );
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to update user status: ${err}`);
+    }
+    return res.json();
+  }
+
+  static logout(): void {
+    ApiClient.setAuthToken(null);
+  }
 }
+

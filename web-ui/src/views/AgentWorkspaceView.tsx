@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   ArrowLeft,
   Code2,
@@ -57,6 +57,22 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
     setCurrentAgent(updated);
     onUpdateAgent?.(updated);
   };
+
+  const toggleMode = useCallback(() => {
+    setMode((prev) => (prev === 'plan' ? 'run' : 'plan'));
+  }, []);
+
+  // Global Keyboard Shortcut: Cmd+P (or Ctrl+P) to switch between Plan and Run mode
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        toggleMode();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [toggleMode]);
 
   const planTabs: { id: PlanSubTab; label: string; icon: React.ReactNode }[] = [
     { id: 'spec', label: 'Spec & Prompts', icon: <Code2 className="w-3.5 h-3.5" /> },
@@ -128,6 +144,7 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
                   ? 'bg-zinc-800 text-zinc-100 shadow-xs border border-zinc-700/60'
                   : 'text-zinc-400 hover:text-zinc-200'
               )}
+              title="Switch to Setup & Plan mode (⌘P)"
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
               <span>Setup &amp; Plan</span>
@@ -145,6 +162,7 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
                   ? 'bg-zinc-800 text-zinc-100 shadow-xs border border-zinc-700/60'
                   : 'text-zinc-400 hover:text-zinc-200'
               )}
+              title="Switch to Run mode (⌘P)"
             >
               <Play className="w-3.5 h-3.5 text-emerald-400" />
               <span>Run Mode</span>
@@ -152,6 +170,10 @@ export const AgentWorkspaceView: React.FC<AgentWorkspaceViewProps> = ({
                 LIVE
               </span>
             </button>
+
+            <span className="text-[10px] text-zinc-500 font-mono px-1.5 hidden md:inline select-none">
+              ⌘P
+            </span>
           </div>
         </div>
 

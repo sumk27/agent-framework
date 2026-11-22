@@ -64,12 +64,63 @@ export interface RunDetailResponse {
   startedAt: string;
   completedAt: string | null;
   checkpoints: StepCheckpoint[];
+  pendingApproval?: PendingApprovalInfo | null;
+  stateTree?: Record<string, any>;
+}
+
+export interface PendingApprovalInfo {
+  runId: string;
+  toolName: string;
+  toolArguments: Record<string, any>;
+  approvalSchema?: Record<string, any>;
+  requestedAtMs: number;
 }
 
 export interface ApprovalRequest {
   approvalId?: string;
   approved: boolean;
   comments?: string;
+  modifiedArguments?: Record<string, any>;
+}
+
+export interface StepTestRequest {
+  mockInputs: Record<string, any>;
+  modelClassOverride?: string;
+  userToken?: string;
+}
+
+export interface StepTestResponse {
+  agentName: string;
+  stepId: string;
+  stepType: string;
+  success: boolean;
+  outputContent?: string | null;
+  requestedToolName?: string | null;
+  toolArguments?: Record<string, any> | null;
+  tokensUsed: number;
+  executionLatencyMs: number;
+  error?: string | null;
+}
+
+export interface DiffSummary {
+  stepsAdded: number;
+  stepsRemoved: number;
+  stepsModified: number;
+  modelChanged: boolean;
+  instructionsChanged: boolean;
+  toolsChanged: boolean;
+  hooksChanged: boolean;
+}
+
+export interface AgentSpecDiff {
+  agentName: string;
+  sourceBranch: string;
+  targetBranch: string;
+  sourceVersion: string;
+  targetVersion: string;
+  hasChanges: boolean;
+  diffLines: string[];
+  summary: DiffSummary;
 }
 
 export interface ApprovalResponse {
@@ -386,5 +437,49 @@ export interface EvaluateAuthResponse {
   reason: string;
   matchedRule?: string | null;
 }
+
+// =========================================================================
+// Authentication & Enterprise Identity Management Types
+// =========================================================================
+
+export interface AuthProviderInfo {
+  providerId: string;
+  displayName: string;
+  configured: boolean;
+}
+
+export interface UserAccount {
+  userId: string;
+  tenantId: string;
+  email: string;
+  name: string;
+  avatarUrl?: string | null;
+  provider: string;
+  groups: string[];
+  isSystemAdmin: boolean;
+  status: 'ACTIVE' | 'SUSPENDED';
+  createdAt?: string;
+  lastLoginAt?: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  tokenType: string;
+  expiresInSeconds: number;
+  user: UserAccount;
+}
+
+export interface AuthorizationUrlResponse {
+  providerId: string;
+  authorizationUrl: string;
+  state: string;
+}
+
+export interface TokenExchangeRequest {
+  credential: string;
+  redirectUri?: string;
+  tenantId?: string;
+}
+
 
 

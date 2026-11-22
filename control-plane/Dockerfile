@@ -13,7 +13,9 @@ RUN chown -R appuser:appgroup /app
 
 USER appuser
 
-ENV PORT=8080
+ENV PORT=8080 \
+    SPRING_PROFILES_ACTIVE=cluster
+
 EXPOSE 8080
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \

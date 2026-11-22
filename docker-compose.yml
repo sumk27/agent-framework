@@ -193,6 +193,26 @@ services:
       TEMPORAL_TARGET: temporal:7233
       CLICKHOUSE_ENDPOINT: http://clickhouse:8123
       QDRANT_URL: http://qdrant:6333
+      # Authentication & Security Runtime Configuration
+      JWT_SECRET: ${JWT_SECRET:-platform-super-secret-jwt-signing-key-minimum-32-chars!}
+      JWT_EXPIRATION_SECONDS: ${JWT_EXPIRATION_SECONDS:-86400}
+      STATIC_AUTH_ENABLED: ${STATIC_AUTH_ENABLED:-true}
+      STATIC_ADMIN_USERNAME: ${STATIC_ADMIN_USERNAME:-admin}
+      STATIC_ADMIN_PASSWORD: ${STATIC_ADMIN_PASSWORD:-admin123}
+      STATIC_ADMIN_EMAIL: ${STATIC_ADMIN_EMAIL:-admin@company.com}
+      STATIC_WRITE_USERNAME: ${STATIC_WRITE_USERNAME:-writer}
+      STATIC_WRITE_PASSWORD: ${STATIC_WRITE_PASSWORD:-write123}
+      STATIC_WRITE_EMAIL: ${STATIC_WRITE_EMAIL:-writer@company.com}
+      STATIC_EXEC_USERNAME: ${STATIC_EXEC_USERNAME:-executor}
+      STATIC_EXEC_PASSWORD: ${STATIC_EXEC_PASSWORD:-exec123}
+      STATIC_EXEC_EMAIL: ${STATIC_EXEC_EMAIL:-executor@company.com}
+      STATIC_READ_USERNAME: ${STATIC_READ_USERNAME:-reader}
+      STATIC_READ_PASSWORD: ${STATIC_READ_PASSWORD:-read123}
+      STATIC_READ_EMAIL: ${STATIC_READ_EMAIL:-reader@company.com}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5173/auth/callback/google}
+      GOOGLE_ALLOWED_DOMAINS: ${GOOGLE_ALLOWED_DOMAINS:-company.com}
     ports:
       - "8081:8080"
     volumes:
@@ -226,6 +246,26 @@ services:
       TEMPORAL_TARGET: temporal:7233
       CLICKHOUSE_ENDPOINT: http://clickhouse:8123
       QDRANT_URL: http://qdrant:6333
+      # Authentication & Security Runtime Configuration
+      JWT_SECRET: ${JWT_SECRET:-platform-super-secret-jwt-signing-key-minimum-32-chars!}
+      JWT_EXPIRATION_SECONDS: ${JWT_EXPIRATION_SECONDS:-86400}
+      STATIC_AUTH_ENABLED: ${STATIC_AUTH_ENABLED:-true}
+      STATIC_ADMIN_USERNAME: ${STATIC_ADMIN_USERNAME:-admin}
+      STATIC_ADMIN_PASSWORD: ${STATIC_ADMIN_PASSWORD:-admin123}
+      STATIC_ADMIN_EMAIL: ${STATIC_ADMIN_EMAIL:-admin@company.com}
+      STATIC_WRITE_USERNAME: ${STATIC_WRITE_USERNAME:-writer}
+      STATIC_WRITE_PASSWORD: ${STATIC_WRITE_PASSWORD:-write123}
+      STATIC_WRITE_EMAIL: ${STATIC_WRITE_EMAIL:-writer@company.com}
+      STATIC_EXEC_USERNAME: ${STATIC_EXEC_USERNAME:-executor}
+      STATIC_EXEC_PASSWORD: ${STATIC_EXEC_PASSWORD:-exec123}
+      STATIC_EXEC_EMAIL: ${STATIC_EXEC_EMAIL:-executor@company.com}
+      STATIC_READ_USERNAME: ${STATIC_READ_USERNAME:-reader}
+      STATIC_READ_PASSWORD: ${STATIC_READ_PASSWORD:-read123}
+      STATIC_READ_EMAIL: ${STATIC_READ_EMAIL:-reader@company.com}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5173/auth/callback/google}
+      GOOGLE_ALLOWED_DOMAINS: ${GOOGLE_ALLOWED_DOMAINS:-company.com}
     ports:
       - "8082:8080"
     volumes:

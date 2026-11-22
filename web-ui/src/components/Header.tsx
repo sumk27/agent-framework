@@ -11,12 +11,16 @@ import {
   GitBranch,
   RefreshCw,
   Check,
+  Users,
+  LogIn,
+  LogOut,
+  UserCheck,
 } from 'lucide-react';
 import { UserProfile, AgentDefinition } from '../api/agents';
 import { useClusterHealth } from '../hooks/useClusterHealth';
 import { cn } from '../lib/utils';
 
-export type MainSection = 'agents' | 'models-mcps' | 'rag' | 'cluster';
+export type MainSection = 'agents' | 'models-mcps' | 'rag' | 'cluster' | 'users';
 
 interface HeaderProps {
   currentSection: MainSection;
@@ -30,6 +34,8 @@ interface HeaderProps {
   gitEnvironment?: string;
   gitCommitSha?: string;
   onSyncGit?: () => Promise<void>;
+  onOpenLoginModal?: () => void;
+  onLogout?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -44,6 +50,8 @@ export const Header: React.FC<HeaderProps> = ({
   gitEnvironment,
   gitCommitSha,
   onSyncGit,
+  onOpenLoginModal,
+  onLogout,
 }) => {
   const { status: healthStatus } = useClusterHealth({ intervalMs: 15000 });
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -64,6 +72,7 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'models-mcps', label: 'Models & MCPs', icon: <Cpu className="w-3.5 h-3.5" /> },
     { id: 'rag', label: 'Knowledge', icon: <Database className="w-3.5 h-3.5" /> },
     { id: 'cluster', label: 'Cluster', icon: <Server className="w-3.5 h-3.5" /> },
+    { id: 'users', label: 'Users', icon: <Users className="w-3.5 h-3.5" /> },
   ];
 
   return (
@@ -107,7 +116,9 @@ export const Header: React.FC<HeaderProps> = ({
                   ? 'Models & MCPs'
                   : currentSection === 'rag'
                   ? 'Knowledge Engine'
-                  : 'Cluster Topology'}
+                  : currentSection === 'cluster'
+                  ? 'Cluster Topology'
+                  : 'User Management & Directory'}
               </span>
             )}
           </div>
@@ -201,7 +212,14 @@ export const Header: React.FC<HeaderProps> = ({
                   <div className="fixed inset-0 z-40" onClick={() => setProfileMenuOpen(false)} />
                   <div className="absolute right-0 mt-1.5 w-60 bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl p-2 z-50 text-xs animate-scale-in">
                     <div className="px-2.5 py-2 border-b border-zinc-800/80 mb-1">
-                      <p className="font-semibold text-zinc-100">{currentUser.name}</p>
+                      <div className="flex items-center justify-between">
+                        <p className="font-semibold text-zinc-100">{currentUser.name}</p>
+                        {currentUser.provider && (
+                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                            {currentUser.provider}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] text-zinc-500">{currentUser.email}</p>
                       <div className="mt-1 flex items-center gap-1.5">
                         <span className="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700/50">
@@ -213,6 +231,34 @@ export const Header: React.FC<HeaderProps> = ({
                           </span>
                         )}
                       </div>
+                    </div>
+
+                    {/* Authentication Actions */}
+                    <div className="px-1 py-1 space-y-1 border-b border-zinc-800/80 mb-1">
+                      {onOpenLoginModal && (
+                        <button
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            onOpenLoginModal();
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-zinc-300 hover:text-white hover:bg-zinc-800/60 transition"
+                        >
+                          <LogIn className="w-3.5 h-3.5 text-blue-400" />
+                          <span>Sign In with Google / IdP</span>
+                        </button>
+                      )}
+                      {onLogout && (
+                        <button
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            onLogout();
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          <span>Sign Out</span>
+                        </button>
+                      )}
                     </div>
 
                     {/* Persona Switcher */}
