@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
 import {
-  PlayCircle,
   Clock,
   Coins,
   CheckCircle2,
-  XCircle,
   AlertCircle,
   ShieldCheck,
   Send,
@@ -13,7 +11,6 @@ import {
   X,
   Radio,
   ArrowRight,
-  Sparkles,
 } from 'lucide-react';
 import { useAgentRun } from '../hooks/useAgentRun';
 import { Badge } from '../components/ui/Badge';
@@ -63,53 +60,52 @@ export const RunInspectorView: React.FC<RunInspectorViewProps> = ({ agentName })
     switch (status) {
       case 'COMPLETED':
         return (
-          <Badge variant="success" size="sm" icon={<CheckCircle2 className="w-3.5 h-3.5" />}>
-            Completed
-          </Badge>
+          <span className="flex items-center gap-1.5 text-xs text-emerald-400 font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span>Completed</span>
+          </span>
         );
       case 'WAITING_APPROVAL':
         return (
-          <Badge variant="warning" size="sm" icon={<AlertCircle className="w-3.5 h-3.5" />} pulse>
-            Waiting Approval
-          </Badge>
+          <span className="flex items-center gap-1.5 text-xs text-amber-400 font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
+            <span>Waiting Approval</span>
+          </span>
         );
       case 'RUNNING':
         return (
-          <Badge variant="info" size="sm" icon={<RefreshCw className="w-3.5 h-3.5 animate-spin" />}>
-            Running
-          </Badge>
+          <span className="flex items-center gap-1.5 text-xs text-sky-400 font-medium">
+            <RefreshCw className="w-3 h-3 animate-spin" />
+            <span>Running</span>
+          </span>
         );
-      case 'REJECTED':
       case 'FAILED':
+      case 'REJECTED':
         return (
-          <Badge variant="error" size="sm" icon={<XCircle className="w-3.5 h-3.5" />}>
-            {status}
-          </Badge>
+          <span className="flex items-center gap-1.5 text-xs text-rose-400 font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+            <span>{status}</span>
+          </span>
         );
       default:
         return (
-          <Badge variant="default" size="sm">
-            {status}
-          </Badge>
+          <span className="text-xs text-zinc-400">{status}</span>
         );
     }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Run Trigger Card */}
-      <Card className="p-5 space-y-4">
+      <Card className="p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <PlayCircle className="w-5 h-5 text-emerald-400" />
-            <h3 className="text-base font-bold text-white">Execute Asynchronous Agent Workflow</h3>
-          </div>
-          <div className="flex items-center gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+          <span className="text-xs font-medium text-zinc-200">Execute Asynchronous Workflow</span>
+          <div className="flex items-center gap-1 bg-zinc-950 p-0.5 rounded-lg border border-zinc-800/70 text-xs">
             <button
               onClick={() => setSelectedEnvironment('dev')}
               className={cn(
-                'px-3 py-1 rounded-lg font-medium transition',
-                selectedEnvironment === 'dev' ? 'bg-slate-700 text-white' : 'text-slate-400'
+                'px-2.5 py-1 rounded text-[11px] font-medium transition',
+                selectedEnvironment === 'dev' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
               )}
             >
               Dev
@@ -117,75 +113,72 @@ export const RunInspectorView: React.FC<RunInspectorViewProps> = ({ agentName })
             <button
               onClick={() => setSelectedEnvironment('prod')}
               className={cn(
-                'px-3 py-1 rounded-lg font-medium transition',
-                selectedEnvironment === 'prod' ? 'bg-emerald-600 text-white' : 'text-slate-400'
+                'px-2.5 py-1 rounded text-[11px] font-medium transition',
+                selectedEnvironment === 'prod' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
               )}
             >
-              Prod (Pinned)
+              Prod
             </button>
           </div>
         </div>
 
-        <div className="flex flex-col md:flex-row gap-3">
+        <div className="flex flex-col sm:flex-row gap-2">
           <input
             type="text"
             value={promptInput}
             onChange={(e) => setPromptInput(e.target.value)}
             placeholder="Enter workflow prompt (e.g. 'Process refund for order ORD-1092')"
-            className="flex-1 bg-slate-950 border border-slate-800 focus:border-emerald-500/50 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+            className="flex-1 bg-zinc-950 border border-zinc-800/80 rounded-lg px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus-visible:ring-1 focus-visible:ring-zinc-400"
           />
           <Button
             variant="primary"
-            size="md"
+            size="sm"
             disabled={creatingRun || !promptInput.trim()}
             loading={creatingRun}
-            icon={<Send className="w-3.5 h-3.5" />}
             onClick={() => handleCreateRun()}
           >
-            {creatingRun ? 'Submitting to Temporal...' : 'Start Execution Run'}
+            {creatingRun ? 'Starting...' : 'Start Execution'}
           </Button>
         </div>
 
-        {/* Demo Scenario Presets */}
-        <div className="flex items-center gap-2 pt-1 overflow-x-auto text-xs">
-          <span className="text-slate-500 text-[11px] font-medium shrink-0 flex items-center gap-1">
-            <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> Quick Scenarios:
-          </span>
+        {/* Quick Scenarios */}
+        <div className="flex items-center gap-2 overflow-x-auto text-[11px] pt-0.5">
+          <span className="text-zinc-500 shrink-0">Scenarios:</span>
           <button
             onClick={() => {
               setPromptInput('Calculate VAT for invoice EUR-9041');
               handleCreateRun('Calculate VAT for invoice EUR-9041');
             }}
-            className="px-3 py-1 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-full text-[11px] text-slate-300 transition whitespace-nowrap"
+            className="px-2 py-0.5 bg-zinc-900/60 hover:bg-zinc-850 border border-zinc-800/70 rounded text-[11px] text-zinc-400 hover:text-zinc-200 transition whitespace-nowrap"
           >
-            Scenario 1: Standard Auto Run (VAT)
+            Auto Run (VAT Calculation)
           </button>
           <button
             onClick={() => {
               setPromptInput('Process refund for order ORD-1092 ($150.00)');
               handleCreateRun('Process refund for order ORD-1092 ($150.00)');
             }}
-            className="px-3 py-1 bg-slate-950 hover:bg-slate-800 border border-amber-800/60 rounded-full text-[11px] text-amber-300 transition whitespace-nowrap"
+            className="px-2 py-0.5 bg-zinc-900/60 hover:bg-zinc-850 border border-amber-900/40 rounded text-[11px] text-amber-400/90 hover:text-amber-300 transition whitespace-nowrap"
           >
-            Scenario 2: Sensitive Refund (Triggers HITL Approval)
+            Sensitive Refund (Triggers HITL Gate)
           </button>
         </div>
       </Card>
 
       {/* Main Grid: Recent Runs vs Run Details */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left: Recent Runs Selector (4 cols) */}
-        <div className="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col shadow-sm">
-          <div className="bg-slate-950/80 border-b border-slate-800 px-4 py-3 flex items-center justify-between">
-            <span className="text-xs font-bold text-white uppercase tracking-wider">Active & Recent Runs</span>
-            <span className="text-[11px] font-mono text-slate-400">{recentRunIds.length} runs</span>
+        <div className="lg:col-span-4 border border-zinc-800/70 rounded-xl overflow-hidden flex flex-col bg-zinc-900/20">
+          <div className="border-b border-zinc-800/70 px-3.5 py-2.5 flex items-center justify-between bg-zinc-900/40">
+            <span className="text-xs font-medium text-zinc-300">Recent Runs</span>
+            <span className="text-[11px] font-mono text-zinc-500">{recentRunIds.length}</span>
           </div>
 
-          <div className="p-3 divide-y divide-slate-800/60 flex-1 overflow-y-auto max-h-[500px]">
+          <div className="p-2 divide-y divide-zinc-800/40 flex-1 overflow-y-auto max-h-[480px]">
             {recentRunIds.length === 0 ? (
               <EmptyState
-                title="No runs recorded yet"
-                description="Start an execution run above to view real-time traces."
+                title="No runs recorded"
+                description="Start an execution run above to inspect live traces."
               />
             ) : (
               recentRunIds.map((id) => (
@@ -193,15 +186,15 @@ export const RunInspectorView: React.FC<RunInspectorViewProps> = ({ agentName })
                   key={id}
                   onClick={() => setActiveRunId(id)}
                   className={cn(
-                    'w-full text-left p-3 rounded-xl transition flex items-center justify-between my-1',
-                    activeRunId === id ? 'bg-slate-800/90 text-white' : 'hover:bg-slate-950/60 text-slate-300'
+                    'w-full text-left p-2.5 rounded-lg transition flex items-center justify-between my-0.5',
+                    activeRunId === id ? 'bg-zinc-800/80 text-white' : 'hover:bg-zinc-900/60 text-zinc-400'
                   )}
                 >
                   <div className="truncate pr-2">
-                    <p className="font-mono text-xs font-semibold truncate">{id}</p>
-                    <p className="text-[11px] text-slate-400 truncate mt-0.5">{agentName}</p>
+                    <p className="font-mono text-xs truncate">{id}</p>
+                    <p className="text-[10px] text-zinc-500 truncate mt-0.5">{agentName}</p>
                   </div>
-                  {activeRunId === id && <Radio className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                  {activeRunId === id && <Radio className="w-3 h-3 text-zinc-300 shrink-0" />}
                 </button>
               ))
             )}
@@ -209,72 +202,72 @@ export const RunInspectorView: React.FC<RunInspectorViewProps> = ({ agentName })
         </div>
 
         {/* Right: Detailed Run Inspection & Checkpoints (8 cols) */}
-        <Card className="lg:col-span-8 p-6">
+        <Card className="lg:col-span-8 p-4">
           {!runDetails ? (
             <EmptyState
-              icon={<Clock className="w-6 h-6 opacity-40" />}
+              icon={<Clock className="w-5 h-5 text-zinc-600" />}
               title="No run selected"
-              description="Select or start a run to view real-time execution DAG and checkpoint telemetry."
+              description="Select a run from the list to view real-time DAG checkpoints."
             />
           ) : (
-            <div className="space-y-6">
+            <div className="space-y-4">
               {/* Run Header */}
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-800/70">
                 <div>
-                  <div className="flex items-center gap-3">
-                    <h3 className="text-lg font-bold text-white font-mono">{runDetails.runId}</h3>
+                  <div className="flex items-center gap-2.5">
+                    <h3 className="text-sm font-semibold text-zinc-100 font-mono">{runDetails.runId}</h3>
                     {getStatusBadge(runDetails.status)}
-                    {loadingDetails && <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />}
+                    {loadingDetails && <RefreshCw className="w-3 h-3 animate-spin text-zinc-400" />}
                   </div>
-                  <p className="text-xs text-slate-400 mt-1 font-mono">
-                    Engine: <span className="text-emerald-400">{runDetails.engine}</span> &bull; Env: {runDetails.environment} &bull; Version: v{runDetails.agentVersion}
+                  <p className="text-[11px] text-zinc-500 mt-0.5 font-mono">
+                    Engine: {runDetails.engine} &bull; Env: {runDetails.environment} &bull; v{runDetails.agentVersion}
                   </p>
                 </div>
 
                 {/* Telemetry Metrics */}
-                <div className="flex items-center gap-4 bg-slate-950 px-4 py-2 rounded-xl border border-slate-800 text-xs font-mono">
-                  <div className="flex items-center gap-1.5 text-amber-400">
-                    <Clock className="w-3.5 h-3.5" />
+                <div className="flex items-center gap-3 bg-zinc-950 px-3 py-1.5 rounded-lg border border-zinc-800/70 text-xs font-mono text-zinc-400">
+                  <div className="flex items-center gap-1 text-zinc-300">
+                    <Clock className="w-3 h-3 text-zinc-500" />
                     <span>{runDetails.durationMs}ms</span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-emerald-400">
-                    <Coins className="w-3.5 h-3.5" />
+                  <div className="flex items-center gap-1 text-zinc-300">
+                    <Coins className="w-3 h-3 text-zinc-500" />
                     <span>{runDetails.totalTokens} tokens</span>
                   </div>
-                  <div className="text-slate-400 font-semibold">
+                  <div className="text-zinc-200 font-semibold">
                     ${runDetails.costUsd.toFixed(4)}
                   </div>
                 </div>
               </div>
 
               {/* Prompt & Output */}
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 <div>
-                  <span className="text-xs font-semibold text-slate-400 block mb-1">Input Prompt:</span>
-                  <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs text-slate-200">
+                  <span className="text-[11px] font-medium text-zinc-400 block mb-1">Input Prompt</span>
+                  <div className="bg-zinc-950 p-2.5 rounded-lg border border-zinc-800/70 text-xs text-zinc-300">
                     {runDetails.inputPrompt}
                   </div>
                 </div>
 
                 {runDetails.outputResponse && (
                   <div>
-                    <span className="text-xs font-semibold text-emerald-400 block mb-1">Execution Output:</span>
-                    <div className="bg-slate-950 p-3 rounded-xl border border-emerald-900/40 text-xs text-emerald-300">
+                    <span className="text-[11px] font-medium text-zinc-400 block mb-1">Execution Output</span>
+                    <div className="bg-zinc-950 p-2.5 rounded-lg border border-zinc-800/70 text-xs text-zinc-200">
                       {runDetails.outputResponse}
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* Human-in-the-Loop Action Card (When Waiting Approval) */}
+              {/* Human-in-the-Loop Action Card */}
               {runDetails.status === 'WAITING_APPROVAL' && (
-                <div className="bg-amber-950/40 border border-amber-600/50 p-5 rounded-2xl space-y-3 shadow-xl">
-                  <div className="flex items-center gap-2 text-amber-300 text-sm font-bold">
-                    <ShieldCheck className="w-5 h-5" />
+                <div className="bg-amber-950/20 border border-amber-800/40 p-4 rounded-xl space-y-3">
+                  <div className="flex items-center gap-2 text-amber-300 text-xs font-medium">
+                    <ShieldCheck className="w-4 h-4" />
                     Human-in-the-Loop Approval Required
                   </div>
-                  <p className="text-xs text-amber-200/90 leading-relaxed">
-                    This execution step triggered a sensitive financial tool (<code className="text-amber-300 font-mono">process_refund</code>). As per compliance invariants, a human operator must explicitly authorize or reject.
+                  <p className="text-xs text-amber-200/80 leading-relaxed">
+                    This step requested a sensitive action (<code className="font-mono text-amber-300">process_refund</code>). An operator must authorize or reject to proceed.
                   </p>
 
                   <div className="space-y-2">
@@ -283,76 +276,75 @@ export const RunInspectorView: React.FC<RunInspectorViewProps> = ({ agentName })
                       value={approvalComments}
                       onChange={(e) => setApprovalComments(e.target.value)}
                       placeholder="Operator review comment..."
-                      className="w-full bg-slate-950 border border-amber-700/50 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none"
+                      className="w-full bg-zinc-950 border border-amber-800/50 rounded-lg px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus-visible:ring-1 focus-visible:ring-amber-400"
                     />
 
-                    {/* Quick Comment Chips */}
-                    <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                      <span className="text-slate-500">Quick Comments:</span>
+                    <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                      <span className="text-zinc-500">Quick:</span>
                       <button
                         onClick={() => setApprovalComments('Verified against original invoice & customer email')}
-                        className="text-amber-400 hover:underline"
+                        className="text-amber-400/90 hover:underline"
                       >
                         Verified invoice
                       </button>
                       <span>&bull;</span>
                       <button
                         onClick={() => setApprovalComments('Refund within authorized $200 threshold')}
-                        className="text-amber-400 hover:underline"
+                        className="text-amber-400/90 hover:underline"
                       >
                         Within threshold
                       </button>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 pt-1">
+                  <div className="flex items-center gap-2 pt-1">
                     <Button
                       variant="primary"
                       size="sm"
                       loading={approvalSubmitting}
-                      icon={<Check className="w-4 h-4" />}
+                      icon={<Check className="w-3.5 h-3.5" />}
                       onClick={() => handleApprovalAction(true)}
                     >
-                      Approve & Resume Execution
+                      Approve & Resume
                     </Button>
                     <Button
                       variant="danger"
                       size="sm"
                       disabled={approvalSubmitting}
-                      icon={<X className="w-4 h-4" />}
+                      icon={<X className="w-3.5 h-3.5" />}
                       onClick={() => handleApprovalAction(false)}
                     >
-                      Reject Execution
+                      Reject
                     </Button>
                   </div>
                 </div>
               )}
 
-              {/* Step Checkpoints DAG */}
+              {/* Step Checkpoints Timeline */}
               <div>
-                <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-3">
-                  Step Checkpoints & Execution Timeline
-                </h4>
-                <div className="space-y-2.5">
+                <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider mb-2 block">
+                  Checkpoints & Timeline
+                </span>
+                <div className="space-y-2">
                   {runDetails.checkpoints.map((cp, idx) => (
                     <div
                       key={idx}
-                      className="flex items-start gap-3 bg-slate-950 p-3.5 rounded-xl border border-slate-800/80 text-xs font-mono hover:border-slate-700 transition"
+                      className="flex items-start gap-3 bg-zinc-950 p-2.5 rounded-lg border border-zinc-800/70 text-xs font-mono"
                     >
-                      <div className="h-6 w-6 rounded-lg bg-slate-900 border border-slate-700 flex items-center justify-center text-emerald-400 shrink-0 font-bold text-xs">
+                      <div className="h-5 w-5 rounded bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-300 shrink-0 text-[10px]">
                         {cp.stepNumber}
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between">
-                          <span className="font-semibold text-white flex items-center gap-1.5">
+                          <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
                             {cp.stepName}
-                            <ArrowRight className="w-3 h-3 text-slate-600" />
+                            <ArrowRight className="w-3 h-3 text-zinc-600" />
                           </span>
-                          <span className="text-[10px] text-slate-500">
+                          <span className="text-[10px] text-zinc-500">
                             {new Date(cp.timestamp).toLocaleTimeString()}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-400 mt-1 truncate">{cp.statePayload}</p>
+                        <p className="text-[11px] text-zinc-400 mt-0.5 truncate">{cp.statePayload}</p>
                       </div>
                     </div>
                   ))}

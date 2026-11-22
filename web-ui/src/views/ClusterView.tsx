@@ -1,17 +1,14 @@
 import React from 'react';
 import {
-  Activity,
   Server,
   HardDrive,
   ExternalLink,
-  CheckCircle2,
   RefreshCw,
-  AlertCircle,
 } from 'lucide-react';
 import { useClusterHealth } from '../hooks/useClusterHealth';
-import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { cn } from '../lib/utils';
 
 export const ClusterView: React.FC = () => {
   const { status: clusterHealth, lastChecked, refresh } = useClusterHealth({ intervalMs: 10000 });
@@ -81,157 +78,211 @@ export const ClusterView: React.FC = () => {
       type: 'Durable Storage',
       status: 'UP',
     },
+    {
+      name: 'clickhouse',
+      role: 'OLAP Analytics & Snapshot Engine',
+      tech: 'ClickHouse 24.8 Alpine',
+      ports: '8123:8123, 9000:9000',
+      type: 'Analytics Store',
+      status: 'UP',
+    },
+    {
+      name: 'clickhouse-ui',
+      role: 'ClickHouse Web Analytics Studio',
+      tech: 'CH-UI 2.33',
+      ports: '8088:3488',
+      type: 'Analytics UI',
+      status: 'UP',
+    },
+    {
+      name: 'temporal',
+      role: 'Durable Workflow Orchestrator',
+      tech: 'Temporal 1.24',
+      ports: '7233:7233',
+      type: 'Workflow Engine',
+      status: 'UP',
+    },
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="max-w-6xl mx-auto space-y-5 py-2">
       {/* Top Header */}
-      <Card className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-800/60">
         <div>
-          <h2 className="text-xl font-bold text-white flex items-center gap-2">
-            <Activity className="w-5 h-5 text-emerald-400" />
-            Cluster Topology & Observability
-          </h2>
-          <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-            Real-time status of distributed Control Plane nodes, Python tool execution workers, and distributed storage infrastructure.
+          <h1 className="text-base font-semibold text-zinc-100 tracking-tight">Cluster Topology</h1>
+          <p className="text-xs text-zinc-500 mt-0.5">
+            Distributed Control Plane nodes, Python tool execution workers, and storage infrastructure.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          {clusterHealth === 'UP' ? (
-            <Badge variant="success" size="sm" dot pulse>
-              Healthy
-            </Badge>
-          ) : clusterHealth === 'CHECKING' ? (
-            <Badge variant="warning" size="sm" icon={<RefreshCw className="w-3.5 h-3.5 animate-spin" />}>
-              Checking...
-            </Badge>
-          ) : (
-            <Badge variant="error" size="sm" icon={<AlertCircle className="w-3.5 h-3.5" />}>
-              Degraded
-            </Badge>
-          )}
-
-          <span className="text-xs text-slate-500 font-mono">
-            {lastChecked ? `Checked ${lastChecked}` : 'Just now'}
-          </span>
+        <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border border-zinc-800/70 bg-zinc-900/40">
+            <span
+              className={cn(
+                'w-1.5 h-1.5 rounded-full',
+                clusterHealth === 'UP' ? 'bg-emerald-400' : 'bg-amber-400'
+              )}
+            />
+            <span className="text-zinc-300 font-medium">
+              {clusterHealth === 'UP' ? 'All Systems Operational' : 'Checking Cluster'}
+            </span>
+            <span className="text-zinc-500 text-[11px] ml-1">
+              {lastChecked ? `Checked ${lastChecked}` : ''}
+            </span>
+          </div>
 
           <Button
             variant="secondary"
             size="sm"
-            icon={<RefreshCw className="w-3.5 h-3.5 text-emerald-400" />}
+            icon={<RefreshCw className="w-3 h-3 text-zinc-400" />}
             onClick={() => refresh()}
           >
             Refresh
           </Button>
         </div>
-      </Card>
+      </div>
 
-      {/* Infrastructure Management Web UIs */}
-      <div className="bg-gradient-to-r from-slate-900 to-slate-900/90 border border-slate-800 p-5 rounded-2xl space-y-4 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <HardDrive className="w-5 h-5 text-emerald-400" />
-            <h3 className="font-bold text-white text-base">Infrastructure Management Web Dashboards</h3>
-          </div>
-          <Badge variant="success" size="xs">
-            3 Active Services
-          </Badge>
-        </div>
+      {/* External Management Dashboards */}
+      <div className="space-y-2">
+        <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+          Infrastructure Dashboards
+        </span>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <a
+            href="http://localhost:8088"
+            target="_blank"
+            rel="noreferrer"
+            className="group block p-3.5 bg-zinc-900/30 border border-zinc-800/70 hover:border-zinc-700/80 rounded-xl transition"
+          >
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-medium text-zinc-200 group-hover:text-white transition flex items-center gap-1.5">
+                ClickHouse UI
+                <ExternalLink className="w-3 h-3 text-zinc-500" />
+              </span>
+              <span className="text-[10px] font-mono text-zinc-500">:8088</span>
+            </div>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              CH-UI analytics dashboard, visual query builder, and execution event metrics.
+            </p>
+          </a>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Redis Commander */}
+          <a
+            href="http://localhost:8123/play"
+            target="_blank"
+            rel="noreferrer"
+            className="group block p-3.5 bg-zinc-900/30 border border-zinc-800/70 hover:border-zinc-700/80 rounded-xl transition"
+          >
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-medium text-zinc-200 group-hover:text-white transition flex items-center gap-1.5">
+                ClickHouse Play
+                <ExternalLink className="w-3 h-3 text-zinc-500" />
+              </span>
+              <span className="text-[10px] font-mono text-zinc-500">:8123/play</span>
+            </div>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Native interactive SQL query workspace, system logs, and table browser.
+            </p>
+          </a>
+
+          <a
+            href="http://localhost:8233"
+            target="_blank"
+            rel="noreferrer"
+            className="group block p-3.5 bg-zinc-900/30 border border-zinc-800/70 hover:border-zinc-700/80 rounded-xl transition"
+          >
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-medium text-zinc-200 group-hover:text-white transition flex items-center gap-1.5">
+                Temporal UI
+                <ExternalLink className="w-3 h-3 text-zinc-500" />
+              </span>
+              <span className="text-[10px] font-mono text-zinc-500">:8233</span>
+            </div>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Durable workflows, step execution timelines, and human approval gates.
+            </p>
+          </a>
+
           <a
             href="http://localhost:8085"
             target="_blank"
             rel="noreferrer"
-            className="group block p-4 bg-slate-950 border border-slate-800 hover:border-emerald-500/50 rounded-xl transition shadow-sm hover:shadow-emerald-950/20"
+            className="group block p-3.5 bg-zinc-900/30 border border-zinc-800/70 hover:border-zinc-700/80 rounded-xl transition"
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-bold text-white group-hover:text-emerald-400 transition flex items-center gap-1.5">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-medium text-zinc-200 group-hover:text-white transition flex items-center gap-1.5">
                 Redis Commander
-                <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 transition" />
+                <ExternalLink className="w-3 h-3 text-zinc-500" />
               </span>
-              <Badge variant="success" size="xs">
-                :8085
-              </Badge>
+              <span className="text-[10px] font-mono text-zinc-500">:8085</span>
             </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Explore session lease keys, TTL expirations, and distributed singleflight mutex locks in real time.
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Session lease keys, TTL expirations, and distributed singleflight mutex locks.
             </p>
           </a>
 
-          {/* Kafka UI */}
           <a
             href="http://localhost:8086"
             target="_blank"
             rel="noreferrer"
-            className="group block p-4 bg-slate-950 border border-slate-800 hover:border-emerald-500/50 rounded-xl transition shadow-sm hover:shadow-emerald-950/20"
+            className="group block p-3.5 bg-zinc-900/30 border border-zinc-800/70 hover:border-zinc-700/80 rounded-xl transition"
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-bold text-white group-hover:text-emerald-400 transition flex items-center gap-1.5">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-medium text-zinc-200 group-hover:text-white transition flex items-center gap-1.5">
                 Kafka UI
-                <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 transition" />
+                <ExternalLink className="w-3 h-3 text-zinc-500" />
               </span>
-              <Badge variant="success" size="xs">
-                :8086
-              </Badge>
+              <span className="text-[10px] font-mono text-zinc-500">:8086</span>
             </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Monitor brokers, partitions, consumer groups, and <code className="text-emerald-300">agent-run-results-v1</code> message events.
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Brokers, consumer groups, partitions, and agent-run-results-v1 events.
             </p>
           </a>
 
-          {/* DynamoDB Admin */}
           <a
             href="http://localhost:8087"
             target="_blank"
             rel="noreferrer"
-            className="group block p-4 bg-slate-950 border border-slate-800 hover:border-emerald-500/50 rounded-xl transition shadow-sm hover:shadow-emerald-950/20"
+            className="group block p-3.5 bg-zinc-900/30 border border-zinc-800/70 hover:border-zinc-700/80 rounded-xl transition"
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-bold text-white group-hover:text-emerald-400 transition flex items-center gap-1.5">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-medium text-zinc-200 group-hover:text-white transition flex items-center gap-1.5">
                 DynamoDB Admin
-                <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 transition" />
+                <ExternalLink className="w-3.5 h-3.5 text-zinc-500" />
               </span>
-              <Badge variant="success" size="xs">
-                :8087
-              </Badge>
+              <span className="text-[10px] font-mono text-zinc-500">:8087</span>
             </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Query Single-Table entities, inspect PK/SK partition layouts, and execute local scans directly.
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Single-Table entities, PK/SK partition layouts, and security credential store.
             </p>
           </a>
         </div>
       </div>
 
       {/* Cluster Nodes Grid */}
-      <div>
-        <h3 className="text-sm font-bold text-slate-300 uppercase tracking-wider mb-4 flex items-center gap-2">
-          <Server className="w-4 h-4 text-emerald-400" />
-          Active Cluster Container Fleet (8 Nodes)
-        </h3>
+      <div className="space-y-2">
+        <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider flex items-center gap-1.5">
+          <Server className="w-3 h-3 text-zinc-400" />
+          Active Container Fleet (8 Nodes)
+        </span>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {clusterNodes.map((node, idx) => (
-            <Card
-              key={idx}
-              className="space-y-2.5 flex flex-col justify-between"
-            >
+            <Card key={idx} className="p-3.5 flex flex-col justify-between space-y-3">
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[11px] font-mono uppercase text-slate-500">{node.type}</span>
-                  <Badge variant="success" size="xs" icon={<CheckCircle2 className="w-3 h-3" />}>
-                    {node.status}
-                  </Badge>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[10px] font-mono uppercase text-zinc-500">{node.type}</span>
+                  <span className="flex items-center gap-1 text-[10px] text-emerald-400">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span>{node.status}</span>
+                  </span>
                 </div>
-                <h4 className="text-sm font-bold text-white font-mono">{node.name}</h4>
-                <p className="text-xs text-slate-400 mt-0.5">{node.role}</p>
+                <h4 className="text-xs font-semibold text-zinc-100 font-mono">{node.name}</h4>
+                <p className="text-[11px] text-zinc-400 mt-0.5">{node.role}</p>
               </div>
 
-              <div className="pt-2 border-t border-slate-800/80 text-[11px] font-mono flex items-center justify-between text-slate-500">
+              <div className="pt-2 border-t border-zinc-800/60 text-[10px] font-mono flex items-center justify-between text-zinc-500">
                 <span>{node.tech.split(' ')[0]}</span>
-                <span className="text-slate-300">{node.ports}</span>
+                <span className="text-zinc-400">{node.ports}</span>
               </div>
             </Card>
           ))}

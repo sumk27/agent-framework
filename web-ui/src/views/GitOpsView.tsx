@@ -4,7 +4,6 @@ import { useGitOpsPipeline } from '../hooks/useGitOpsPipeline';
 import { PipelineTab } from './gitops/PipelineTab';
 import { MultiTenantTab } from './gitops/MultiTenantTab';
 import { Button } from '../components/ui/Button';
-import { Card } from '../components/ui/Card';
 import { cn } from '../lib/utils';
 
 interface GitOpsViewProps {
@@ -34,55 +33,55 @@ export const GitOpsView: React.FC<GitOpsViewProps> = ({ agentName }) => {
   } = useGitOpsPipeline(agentName);
 
   return (
-    <div className="space-y-6">
-      {/* Top Banner */}
-      <Card className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5">
+    <div className="space-y-4">
+      {/* Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-800/60">
         <div>
-          <h2 className="text-xl font-bold text-white flex items-center gap-2">
-            <GitBranch className="w-5 h-5 text-emerald-400" />
-            GitOps Lifecycle & Multi-Tenant Multi-Repo Pipelines
+          <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+            <GitBranch className="w-3.5 h-3.5 text-zinc-400" />
+            GitOps Deployments & Multi-Tenant Pipelines
           </h2>
-          <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-            Multi-tenant Git repository isolation, ArgoCD ApplicationSets, HMAC webhook signature verification, SAST automated security gates, and First-to-Prod concurrency control.
+          <p className="text-xs text-zinc-500 mt-0.5">
+            Canary releases, multi-tenant repository synchronization, and automatic rollbacks.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           {/* Sub Tab Switcher */}
-          <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-mono">
+          <div className="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800/70 text-xs">
             <button
               onClick={() => setActiveSubTab('pipeline')}
               className={cn(
-                'px-3 py-1.5 rounded-lg transition-colors',
+                'px-2.5 py-1 rounded text-[11px] font-medium transition',
                 activeSubTab === 'pipeline'
-                  ? 'bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-zinc-800 text-zinc-100 shadow-xs'
+                  : 'text-zinc-500 hover:text-zinc-300'
               )}
             >
-              Agent Pipeline
+              Pipeline
             </button>
             <button
               onClick={() => setActiveSubTab('multi-tenant')}
               className={cn(
-                'px-3 py-1.5 rounded-lg transition-colors',
+                'px-2.5 py-1 rounded text-[11px] font-medium transition',
                 activeSubTab === 'multi-tenant'
-                  ? 'bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-zinc-800 text-zinc-100 shadow-xs'
+                  : 'text-zinc-500 hover:text-zinc-300'
               )}
             >
-              Multi-Tenant Repos ({tenantRepos.length})
+              Tenant Repos ({tenantRepos.length})
             </button>
           </div>
 
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             disabled={loading}
-            icon={<RefreshCw className={cn('w-3.5 h-3.5', loading && 'animate-spin text-emerald-400')} />}
+            icon={<RefreshCw className={cn('w-3 h-3', loading && 'animate-spin text-zinc-300')} />}
             onClick={refresh}
           />
         </div>
-      </Card>
+      </div>
 
       {activeSubTab === 'pipeline' ? (
         <PipelineTab

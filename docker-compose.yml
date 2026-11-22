@@ -308,6 +308,21 @@ services:
     networks:
       - agent-cluster-net
 
+  clickhouse-ui:
+    image: ghcr.io/caioricciuti/ch-ui:latest
+    container_name: agent-clickhouse-ui
+    environment:
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CONNECTION_NAME: "Agent Platform ClickHouse"
+      APP_SECRET_KEY: "agent-platform-clickhouse-secret-key-32chars"
+    ports:
+      - "8088:3488"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    networks:
+      - agent-cluster-net
+
   # =========================================================================
   # Project UI (Vite + React Control Plane Dashboard)
   # =========================================================================
