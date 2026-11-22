@@ -61,32 +61,36 @@ export interface UserProfile {
 
 export const USER_PROFILES: UserProfile[] = [
   {
-    userId: 'alice@company.com',
-    name: 'Alice Cooper',
-    email: 'alice@company.com',
-    groups: ['customer-support', 'finance'],
-    isSystemAdmin: false,
-  },
-  {
-    userId: 'bob@company.com',
-    name: 'Bob Miller',
-    email: 'bob@company.com',
-    groups: ['customer-support'],
-    isSystemAdmin: false,
-  },
-  {
-    userId: 'charlie@company.com',
-    name: 'Charlie Davis',
-    email: 'charlie@company.com',
-    groups: ['security-compliance', 'legal'],
-    isSystemAdmin: false,
-  },
-  {
-    userId: 'admin@company.com',
+    userId: 'admin',
     name: 'System Administrator',
     email: 'admin@company.com',
-    groups: ['platform-admin', 'superusers'],
+    groups: ['platform-admin', 'admins'],
     isSystemAdmin: true,
+    provider: 'static',
+  },
+  {
+    userId: 'writer',
+    name: 'Spec Writer',
+    email: 'writer@company.com',
+    groups: ['engineering', 'spec-writer'],
+    isSystemAdmin: false,
+    provider: 'static',
+  },
+  {
+    userId: 'executor',
+    name: 'Workflow Operator',
+    email: 'executor@company.com',
+    groups: ['operator', 'executor'],
+    isSystemAdmin: false,
+    provider: 'static',
+  },
+  {
+    userId: 'reader',
+    name: 'Platform Viewer',
+    email: 'reader@company.com',
+    groups: ['viewer', 'reader'],
+    isSystemAdmin: false,
+    provider: 'static',
   },
 ];
 

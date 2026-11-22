@@ -198,12 +198,13 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => setProfileMenuOpen(!profileMenuOpen)}
                 aria-expanded={profileMenuOpen}
                 aria-haspopup="true"
-                className="flex items-center gap-1.5 p-1 text-xs text-zinc-300 hover:text-white bg-zinc-900/60 hover:bg-zinc-900 rounded-md border border-zinc-800/80 transition"
+                className="flex items-center gap-2 px-2 py-1 text-xs text-zinc-300 hover:text-white bg-zinc-900/60 hover:bg-zinc-900 rounded-md border border-zinc-800/80 transition"
                 title={`Active: ${currentUser.name} (${currentUser.isSystemAdmin ? 'Admin' : currentUser.groups[0] || 'User'})`}
               >
                 <div className="w-5 h-5 rounded-full bg-zinc-800 flex items-center justify-center text-[10px] font-medium text-zinc-300">
                   {currentUser.name.charAt(0)}
                 </div>
+                <span className="hidden sm:inline font-medium text-zinc-200">{currentUser.name}</span>
                 <ChevronDown className="w-3 h-3 text-zinc-500" />
               </button>
 
@@ -318,6 +319,17 @@ export const Header: React.FC<HeaderProps> = ({
                 </>
               )}
             </div>
+
+            {onLogout && (
+              <button
+                onClick={onLogout}
+                className="flex items-center gap-1.5 px-2.5 py-1 text-xs text-zinc-400 hover:text-rose-400 bg-zinc-900/60 hover:bg-rose-500/10 rounded-md border border-zinc-800/80 hover:border-rose-500/30 transition"
+                title="Sign Out of Enterprise Session"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Sign Out</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -41,6 +41,7 @@ import { AgentDefinition } from './agents';
 const BASE_URL = ''; // Uses Vite proxy or Nginx proxy (/v1/...)
 const WORKER_URL = '/worker'; // Proxies to python-worker-1 in Docker or localhost:8001 in Vite
 const TOKEN_STORAGE_KEY = 'agentplatform_jwt_token';
+const USER_STORAGE_KEY = 'agentplatform_user_profile';
 
 export class ApiClient {
   static getAuthToken(): string | null {
@@ -57,6 +58,28 @@ export class ApiClient {
         localStorage.setItem(TOKEN_STORAGE_KEY, token);
       } else {
         localStorage.removeItem(TOKEN_STORAGE_KEY);
+        localStorage.removeItem(USER_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  static getCachedUser(): any | null {
+    try {
+      const data = localStorage.getItem(USER_STORAGE_KEY);
+      return data ? JSON.parse(data) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  static setCachedUser(user: any | null): void {
+    try {
+      if (user) {
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+      } else {
+        localStorage.removeItem(USER_STORAGE_KEY);
       }
     } catch {
       // ignore
@@ -734,6 +757,19 @@ export class ApiClient {
     if (data.token) {
       ApiClient.setAuthToken(data.token);
     }
+    if (data.user) {
+      ApiClient.setCachedUser({
+        userId: data.user.userId,
+        name: data.user.name,
+        email: data.user.email,
+        groups: data.user.groups,
+        isSystemAdmin: data.user.isSystemAdmin,
+        avatarUrl: data.user.avatarUrl,
+        provider: data.user.provider,
+        status: data.user.status,
+        tenantId: data.user.tenantId,
+      });
+    }
     return data;
   }
 
@@ -750,11 +786,23 @@ export class ApiClient {
       const res = await fetch(`${BASE_URL}/v1/auth/me`, { headers });
       if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
-          ApiClient.setAuthToken(null);
+          ApiClient.logout();
         }
         return null;
       }
-      return res.json();
+      const user: UserAccount = await res.json();
+      ApiClient.setCachedUser({
+        userId: user.userId,
+        name: user.name,
+        email: user.email,
+        groups: user.groups,
+        isSystemAdmin: user.isSystemAdmin,
+        avatarUrl: user.avatarUrl,
+        provider: user.provider,
+        status: user.status,
+        tenantId: user.tenantId,
+      });
+      return user;
     } catch {
       return null;
     }
@@ -824,6 +872,7 @@ export class ApiClient {
 
   static logout(): void {
     ApiClient.setAuthToken(null);
+    ApiClient.setCachedUser(null);
   }
 }
 
