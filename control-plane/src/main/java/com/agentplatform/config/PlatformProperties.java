@@ -1,5 +1,6 @@
 package com.agentplatform.config;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -78,30 +79,35 @@ public record PlatformProperties(
         @DefaultValue("86400") long jwtExpirationSeconds,
         @DefaultValue GoogleAuth google,
         @DefaultValue StaticAuth staticAuth,
-        Map<String, GenericAuthProvider> providers
+        @Nullable Map<String, GenericAuthProvider> providers
     ) {
         public Auth {
             providers = providers != null ? Map.copyOf(providers) : Map.of();
-            staticAuth = staticAuth != null ? staticAuth
-                : new StaticAuth(
-                    true,
-                    new StaticUser("admin", "admin123", "admin@company.com", "System Admin",
-                        List.of("platform-admin", "admins"), true),
-                    new StaticUser("writer", "write123", "writer@company.com", "Spec Author",
-                        List.of("engineering", "spec-writer", "operator"), false),
-                    new StaticUser("reader", "read123", "reader@company.com", "Platform Viewer",
-                        List.of("viewer", "reader"), false),
-                    new StaticUser("executor", "exec123", "executor@company.com", "Workflow Operator",
-                        List.of("operator", "executor"), false));
+            staticAuth = staticAuth != null ? staticAuth : defaultStaticAuth();
+            google = google != null ? google : defaultGoogleAuth();
+        }
+
+        public static StaticAuth defaultStaticAuth() {
+            return new StaticAuth(
+                true,
+                StaticAuth.defaultAdmin(),
+                StaticAuth.defaultWrite(),
+                StaticAuth.defaultRead(),
+                StaticAuth.defaultExecute()
+            );
+        }
+
+        public static GoogleAuth defaultGoogleAuth() {
+            return new GoogleAuth("", "", "http://localhost:5173/auth/callback/google", List.of(), List.of(), List.of("operator"));
         }
     }
 
     public record StaticAuth(
         @DefaultValue("true") boolean enabled,
-        @DefaultValue StaticUser admin,
-        @DefaultValue StaticUser write,
-        @DefaultValue StaticUser read,
-        @DefaultValue StaticUser execute
+        @DefaultValue @Nullable StaticUser admin,
+        @DefaultValue @Nullable StaticUser write,
+        @DefaultValue @Nullable StaticUser read,
+        @DefaultValue @Nullable StaticUser execute
     ) {
         public StaticAuth {
             admin = (admin != null && admin.username() != null && !admin.username().isBlank()) ? admin : defaultAdmin();
@@ -136,7 +142,7 @@ public record PlatformProperties(
         @DefaultValue("") String password,
         @DefaultValue("") String email,
         @DefaultValue("") String name,
-        List<String> groups,
+        @Nullable List<String> groups,
         @DefaultValue("false") boolean isSystemAdmin
     ) {
         public StaticUser {
@@ -165,9 +171,9 @@ public record PlatformProperties(
         @DefaultValue("") String clientId,
         @DefaultValue("") String clientSecret,
         @DefaultValue("http://localhost:5173/auth/callback/google") String redirectUri,
-        List<String> allowedDomains,
-        List<String> adminEmails,
-        List<String> defaultGroups
+        @Nullable List<String> allowedDomains,
+        @Nullable List<String> adminEmails,
+        @Nullable List<String> defaultGroups
     ) {
         public GoogleAuth {
             allowedDomains = allowedDomains != null ? List.copyOf(allowedDomains) : List.of();
@@ -182,7 +188,7 @@ public record PlatformProperties(
         String authorizationEndpoint,
         String tokenEndpoint,
         String userinfoEndpoint,
-        List<String> defaultGroups
+        @Nullable List<String> defaultGroups
     ) {
         public GenericAuthProvider {
             defaultGroups = defaultGroups != null ? List.copyOf(defaultGroups) : List.of("operator");
