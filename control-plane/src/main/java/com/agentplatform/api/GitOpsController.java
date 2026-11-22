@@ -544,7 +544,7 @@ public class GitOpsController {
     @GetMapping("/agents/{name}/deployments")
     public ResponseEntity<?> getDeployments(@PathVariable("name") String agentName) {
         Optional<GitOpsSyncService.ProdHead> prod = gitopsService.getProdHead(agentName);
-        Map<String, Object> response = new HashMap<>();
+        Map<String, @Nullable Object> response = new HashMap<>();
         response.put("agentName", agentName);
         if (prod.isPresent()) {
             response.put("prodHead", Map.of(

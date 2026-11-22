@@ -156,8 +156,9 @@ public class Application {
 
     @Bean
     public EphemeralStateStore ephemeralStateStore(RedisClientProvider redisProvider) {
-        if (redisProvider.isConnected()) {
-            return new RedisEphemeralStateStore(redisProvider.connection());
+        var conn = redisProvider.connection();
+        if (redisProvider.isConnected() && conn != null) {
+            return new RedisEphemeralStateStore(conn);
         }
         return new InMemoryEphemeralStateStore();
     }
@@ -169,8 +170,9 @@ public class Application {
 
     @Bean
     public PlatformStorage platformStorage(RedisClientProvider redisProvider) {
-        if (redisProvider.isConnected()) {
-            return new RedisStorage(redisProvider.connection());
+        var conn = redisProvider.connection();
+        if (redisProvider.isConnected() && conn != null) {
+            return new RedisStorage(conn);
         }
         return new InMemoryStorage();
     }
@@ -412,9 +414,7 @@ public class Application {
         var authProps = properties.auth();
         var staticProps = authProps != null ? authProps.staticAuth() : null;
         if (staticProps == null) {
-            staticProps = new com.agentplatform.config.PlatformProperties.StaticAuth(
-                true, null, null, null, null
-            );
+            staticProps = com.agentplatform.config.PlatformProperties.Auth.defaultStaticAuth();
         }
         return new com.agentplatform.security.auth.StaticAuthProvider(staticProps);
     }

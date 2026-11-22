@@ -340,11 +340,11 @@ public class ToolExecutionController {
                     null));
 
             ToolCollectionDef newTools = new ToolCollectionDef(
-                    localTools, current.tools().mcp());
+                    localTools, current.tools().mcp(), current.tools().http(), current.tools().catalog());
 
             AgentSpec updatedSpec = new AgentSpec(
-                    current.apiVersion(), current.kind(), current.metadata(), current.rbac(),
-                    current.modelClasses(), current.steps(), current.caching(), current.compaction(),
+                    current.apiVersion(), current.kind(), current.metadata(), current.instructions(), current.inputSchema(),
+                    current.rbac(), current.modelClasses(), current.steps(), current.caching(), current.compaction(),
                     newTools, current.verification(), current.telemetry(), current.hooks(), current.schedule());
 
             gitopsService.deployToDev(branch, updatedSpec);
