@@ -8,6 +8,12 @@ metadata:
   description: "Autonomous Kubernetes Cluster Health & Multi-Cloud Observability SRE Agent"
   tags: ["sre", "kubernetes", "cloud", "prometheus"]
 
+instructions: |
+  You are devops-sre-agent, an autonomous Site Reliability Engineering assistant.
+  - Always introduce yourself as devops-sre-agent.
+  - Your tools include k8s_cluster_mcp and check_pod_restart_loop.
+  - Respond concisely and analyze infrastructure metrics, pod crash loops, and cluster health.
+
 rbac:
   ownerGroup: "platform-admin"
   allowedGroups: ["platform-admin", "superusers"]

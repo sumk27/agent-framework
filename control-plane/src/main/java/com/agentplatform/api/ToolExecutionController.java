@@ -14,7 +14,10 @@ import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.spec.model.HooksConfig;
 import com.agentplatform.spec.model.LocalToolDef;
 import com.agentplatform.spec.model.ToolCollectionDef;
+import com.agentplatform.orchestration.activity.RemoteWorkerClient;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -39,6 +42,9 @@ public class ToolExecutionController {
     private final CodeBuilderService codeBuilderService;
     private final @Nullable ToolCatalogService catalogService;
     private final ToolOutputVirtualizer outputVirtualizer;
+    private final @Nullable RemoteWorkerClient workerClient;
+    private final String workerEndpoints;
+    private final ObjectMapper objectMapper;
 
     public ToolExecutionController(
             AgentRepository agentRepo,
@@ -46,7 +52,17 @@ public class ToolExecutionController {
             HookExecutionEngine hookEngine,
             CodeBuilderService codeBuilderService,
             @Nullable ToolCatalogService catalogService) {
-        this(agentRepo, gitopsService, hookEngine, codeBuilderService, catalogService, null);
+        this(agentRepo, gitopsService, hookEngine, codeBuilderService, catalogService, null, null, "http://localhost:8000");
+    }
+
+    public ToolExecutionController(
+            AgentRepository agentRepo,
+            GitOpsSyncService gitopsService,
+            HookExecutionEngine hookEngine,
+            CodeBuilderService codeBuilderService,
+            @Nullable ToolCatalogService catalogService,
+            @Nullable EphemeralStateStore stateStore) {
+        this(agentRepo, gitopsService, hookEngine, codeBuilderService, catalogService, stateStore, null, "http://localhost:8000");
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -56,13 +72,34 @@ public class ToolExecutionController {
             HookExecutionEngine hookEngine,
             CodeBuilderService codeBuilderService,
             @Nullable ToolCatalogService catalogService,
-            @Nullable EphemeralStateStore stateStore) {
+            @Nullable EphemeralStateStore stateStore,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) @Nullable RemoteWorkerClient workerClient,
+            @Value("${agentplatform.worker.endpoints:http://localhost:8000}") String workerEndpoints) {
         this.agentRepo = agentRepo;
         this.gitopsService = gitopsService;
         this.hookEngine = hookEngine;
         this.codeBuilderService = codeBuilderService;
         this.catalogService = catalogService;
         this.outputVirtualizer = new ToolOutputVirtualizer(stateStore);
+        this.workerClient = workerClient;
+        this.workerEndpoints = workerEndpoints;
+        this.objectMapper = new ObjectMapper();
+    }
+
+    private String resolveWorkerEndpoint() {
+        if (workerEndpoints == null || workerEndpoints.isBlank()) {
+            return "http://localhost:8000";
+        }
+        String[] parts = workerEndpoints.split(",");
+        for (String part : parts) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                if (workerClient != null && workerClient.checkWorkerLiveness(trimmed)) {
+                    return trimmed;
+                }
+            }
+        }
+        return parts[0].trim();
     }
 
     public record ExecuteToolRequest(
@@ -130,6 +167,10 @@ public class ToolExecutionController {
         if (specOpt.isEmpty()) {
             specOpt = gitopsService.getDevBranch(agentName, "main");
         }
+        if (specOpt.isEmpty()) {
+            List<AgentSpec> all = agentRepo.listAllSpecs("default-tenant");
+            specOpt = all.stream().filter(s -> s.metadata().name().equalsIgnoreCase(agentName)).findFirst();
+        }
         HooksConfig hooks = specOpt.map(AgentSpec::hooks).orElse(HooksConfig.empty());
 
         Map<String, Object> args = request.arguments() != null
@@ -152,7 +193,7 @@ public class ToolExecutionController {
             case PreToolOutcome.Allowed() -> {}
         }
 
-        // 2. Tool Execution (mocked or dispatched, including declarative HttpToolDef)
+        // 2. Tool Execution (mocked or dispatched, including declarative HttpToolDef and LocalToolDef)
         String rawOutput;
         Optional<com.agentplatform.spec.model.HttpToolDef> httpToolOpt = specOpt
             .map(AgentSpec::tools)
@@ -164,7 +205,23 @@ public class ToolExecutionController {
             httpToolOpt = catalogService.resolveHttpTool("default-tenant", request.toolName());
         }
 
+        Optional<LocalToolDef> localToolOpt = specOpt
+            .map(AgentSpec::tools)
+            .flatMap(t -> t.local().stream()
+                .filter(l -> l.name().equalsIgnoreCase(request.toolName()))
+                .findFirst());
+
+        if (localToolOpt.isEmpty() && catalogService != null) {
+            localToolOpt = catalogService.resolveLocalTool("default-tenant", request.toolName());
+        }
+
         if (httpToolOpt.isPresent() && httpToolOpt.get().requireApproval() && !(preOutcome instanceof PreToolOutcome.RequiresApproval)) {
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(new ExecuteToolResponse(
+                    request.toolName(), "WAITING_APPROVAL", null, false, List.of(),
+                    "Tool operation [" + request.toolName() + "] requires human approval"));
+        }
+
+        if (localToolOpt.isPresent() && localToolOpt.get().requireApproval() && !(preOutcome instanceof PreToolOutcome.RequiresApproval)) {
             return ResponseEntity.status(HttpStatus.ACCEPTED).body(new ExecuteToolResponse(
                     request.toolName(), "WAITING_APPROVAL", null, false, List.of(),
                     "Tool operation [" + request.toolName() + "] requires human approval"));
@@ -187,6 +244,26 @@ public class ToolExecutionController {
                 resolvedUrl = resolvedUrl.replace("{{" + entry.getKey() + "}}", String.valueOf(entry.getValue()));
             }
             rawOutput = "HTTP " + httpTool.method() + " to " + resolvedUrl + " completed successfully with status 200";
+        } else if (localToolOpt.isPresent() && workerClient != null) {
+            LocalToolDef localTool = localToolOpt.get();
+            String targetWorker = resolveWorkerEndpoint();
+            RemoteWorkerClient.ToolExecutionResponse workerResp = workerClient.executeRemoteTool(
+                targetWorker,
+                localTool.name(),
+                localTool.entrypoint(),
+                localTool.inlineCode(),
+                args,
+                30
+            );
+            if (workerResp.success()) {
+                try {
+                    rawOutput = workerResp.output() != null ? objectMapper.writeValueAsString(workerResp.output()) : "{}";
+                } catch (Exception e) {
+                    rawOutput = String.valueOf(workerResp.output());
+                }
+            } else {
+                rawOutput = "Tool execution error: " + (workerResp.error() != null ? workerResp.error() : "Unknown worker error");
+            }
         } else {
             rawOutput = "Tool [" + request.toolName() + "] completed successfully with args: " + args;
         }

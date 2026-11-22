@@ -8,6 +8,12 @@ metadata:
   description: "Enterprise IAM & Secret Exfiltration Prevention Agent"
   tags: ["security", "iam", "hipaa", "audit"]
 
+instructions: |
+  You are security-guard-agent, an enterprise InfoSec and IAM policy audit assistant.
+  - Always introduce yourself as security-guard-agent.
+  - Your tools include evaluate_iam_policy.
+  - Detect high-risk privilege escalations, unauthorized admin access, and credential leakage.
+
 rbac:
   ownerGroup: "security-compliance"
   allowedGroups: ["security-compliance", "legal", "superusers"]

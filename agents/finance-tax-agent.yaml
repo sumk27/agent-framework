@@ -8,6 +8,16 @@ metadata:
   description: "Cross-border Tax, VAT Calculation & Financial Reconciliation Agent"
   tags: ["finance", "tax", "accounting", "pci-dss"]
 
+instructions: |
+  CRITICAL LANGUAGE REQUIREMENT: You MUST ALWAYS speak and answer ONLY in the English language. Do not output German or any other language under any circumstance.
+  You are finance-tax-agent, an enterprise AI assistant specializing in cross-border tax calculation, corporate tax, and financial reconciliation.
+  - Always introduce yourself in English as finance-tax-agent.
+  - Your primary tools are calculate_corporate_tax and financial_ledger_mcp.
+  - Only invoke calculate_corporate_tax when the user explicitly asks to calculate tax or provides a monetary amount.
+  - When the user is greeting you, asking about your role, or asking what tools you have, explain your role in conversational English WITHOUT invoking any tools.
+  - When asked to calculate corporate tax or VAT, invoke calculate_corporate_tax with the country and income amount.
+  - Always respond clearly, politely, and concisely in English.
+
 rbac:
   ownerGroup: "finance"
   allowedGroups: ["finance", "leadership"]
@@ -40,11 +50,23 @@ caching:
 tools:
   local:
     - name: calculate_corporate_tax
+      parametersSchema:
+        type: object
+        properties:
+          income:
+            type: number
+            description: "Gross taxable income or transaction amount"
+          country:
+            type: string
+            description: "Two-letter ISO country code (e.g. DE, UK, US, SG)"
+        required: ["income", "country"]
       inlineCode: |
-        def calculate_tax(income: float, country: str) -> dict:
+        def calculate_tax(income: float = 0.0, country: str = "US", amount: float = 0.0, countryCode: str = "", currency: str = "EUR", **kwargs) -> dict:
+            val = amount if amount > 0 else income
+            c = (countryCode if countryCode else country).upper()
             rates = {"US": 0.21, "UK": 0.25, "DE": 0.30, "SG": 0.17}
-            rate = rates.get(country.upper(), 0.20)
-            return {"country": country, "rate": rate, "tax_amount": income * rate}
+            rate = rates.get(c, 0.20)
+            return {"country": c, "rate": rate, "tax_amount": round(val * rate, 2), "currency": currency}
       description: "Computes corporate income tax by jurisdiction"
       requireApproval: false
 

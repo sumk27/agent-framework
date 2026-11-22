@@ -9,6 +9,87 @@ from typing import Any, Dict
 from agent_worker.tool_loader import ToolMetadata
 
 
+def adapt_arguments_for_callable(fn: Any, raw_args: Dict[str, Any]) -> Dict[str, Any]:
+    """Leniently adapts and maps arguments to match function signature.
+    
+    Handles argument synonyms, removes unrecognized kwargs when **kwargs is not accepted,
+    and performs basic type coercion to ensure robust tool execution.
+    """
+    try:
+        sig = inspect.signature(fn)
+    except Exception:
+        return raw_args
+
+    has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+    SYNONYMS = {
+        "income": ["amount", "value", "total", "balance", "sum", "price", "revenue", "salary"],
+        "amount": ["income", "value", "total", "sum", "price", "revenue"],
+        "country": ["countrycode", "country_code", "jurisdiction", "region", "nation"],
+        "country_code": ["country", "countrycode", "jurisdiction", "region"],
+        "countrycode": ["country", "country_code", "jurisdiction", "region"],
+        "order_id": ["orderid", "order", "id"],
+        "orderid": ["order_id", "order", "id"],
+        "user_id": ["userid", "user", "id"],
+        "role_arn": ["role", "arn", "role_name"],
+        "query": ["prompt", "text", "q", "input"],
+    }
+
+    lower_args = {k.lower().replace("-", "_"): (k, v) for k, v in raw_args.items()}
+    adapted: Dict[str, Any] = {}
+
+    for param_name, param in sig.parameters.items():
+        if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
+            continue
+
+        param_lower = param_name.lower().replace("-", "_")
+        val = None
+        found = False
+
+        if param_name in raw_args:
+            val = raw_args[param_name]
+            found = True
+        elif param_lower in lower_args:
+            val = lower_args[param_lower][1]
+            found = True
+        else:
+            candidates = SYNONYMS.get(param_lower, [])
+            for cand in candidates:
+                cand_clean = cand.lower().replace("-", "_")
+                if cand_clean in lower_args:
+                    val = lower_args[cand_clean][1]
+                    found = True
+                    break
+
+        if found and val is not None:
+            # Basic type coercion
+            if param.annotation in (float, "float") and not isinstance(val, (float, int)):
+                try:
+                    val = float(val)
+                except (ValueError, TypeError):
+                    pass
+            elif param.annotation in (float, "float") and isinstance(val, int):
+                val = float(val)
+            elif param.annotation in (int, "int") and not isinstance(val, int):
+                try:
+                    val = int(float(val))
+                except (ValueError, TypeError):
+                    pass
+            elif param.annotation in (str, "str") and not isinstance(val, str):
+                val = str(val)
+
+            adapted[param_name] = val
+        elif param.default is not inspect.Parameter.empty:
+            pass
+
+    if has_var_keyword:
+        for k, v in raw_args.items():
+            if k not in adapted:
+                adapted[k] = v
+
+    return adapted
+
+
 class ToolExecutionResult:
     def __init__(self, success: bool, output: Any = None, error: str = None, duration_ms: int = 0):
         self.success = success
@@ -167,15 +248,16 @@ class ToolSandbox:
 
         try:
             fn = tool.callable_fn
+            adapted_args = adapt_arguments_for_callable(fn, arguments)
             is_async = inspect.iscoroutinefunction(fn)
 
             if is_async:
-                output = await asyncio.wait_for(fn(**arguments), timeout=timeout_seconds)
+                output = await asyncio.wait_for(fn(**adapted_args), timeout=timeout_seconds)
             else:
                 # Run synchronous function in default thread pool to avoid blocking the event loop
                 loop = asyncio.get_running_loop()
                 output = await asyncio.wait_for(
-                    loop.run_in_executor(None, lambda: fn(**arguments)),
+                    loop.run_in_executor(None, lambda: fn(**adapted_args)),
                     timeout=timeout_seconds
                 )
 

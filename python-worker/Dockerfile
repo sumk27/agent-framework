@@ -11,9 +11,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf 
 RUN groupadd -g 1001 appgroup && \
     useradd -u 1001 -g appgroup -m -s /bin/bash appuser
 
-# Copy project configuration, docs, and source code
+# Copy project configuration, docs, source code, and tests
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
+COPY tests/ ./tests/
 
 RUN uv pip install --system -e .
 
