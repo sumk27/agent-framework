@@ -8,12 +8,12 @@
   }
 
   body {
-    @apply bg-slate-950 text-slate-100 antialiased font-sans selection:bg-emerald-500/30 selection:text-emerald-200;
+    @apply bg-zinc-950 text-zinc-100 antialiased font-sans selection:bg-zinc-800 selection:text-zinc-100;
   }
 
-  /* Accessible focus indicators */
+  /* Accessible subtle focus indicators */
   :focus-visible {
-    @apply outline-none ring-2 ring-emerald-500/50 ring-offset-2 ring-offset-slate-950;
+    @apply outline-none ring-1 ring-zinc-400 ring-offset-1 ring-offset-zinc-950;
   }
 
   /* Tabular numbers for clean data/code alignment */
@@ -22,10 +22,10 @@
   }
 }
 
-/* Custom scrollbars - refined and subtle */
+/* Custom scrollbars - quiet and minimal */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -33,12 +33,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: #27272a;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #3f3f46;
 }
 
 /* Reduced motion preference */

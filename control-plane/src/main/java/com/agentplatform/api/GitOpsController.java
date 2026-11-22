@@ -222,6 +222,10 @@ public class GitOpsController {
                 }
             }
 
+            devSpec.ifPresent(s -> {
+                agentRepo.saveSpec("default-tenant", s);
+            });
+
             AgentSnapshotRecord snapshot = new AgentSnapshotRecord(
                 UUID.randomUUID().toString(),
                 "default-tenant",
@@ -267,11 +271,13 @@ public class GitOpsController {
                 "deployedAt", newHead.deployedAt().toString()
             ));
         } catch (PreDeploymentHealthValidationException e) {
-            return ResponseEntity.status(HttpStatus.FAILED_DEPENDENCY).body(Map.of(
-                "error", "PRE_DEPLOYMENT_HEALTH_CHECK_FAILED",
-                "message", e.getMessage(),
-                "report", e.report()
-            ));
+            Map<String, Object> errBody = new LinkedHashMap<>();
+            errBody.put("error", "PRE_DEPLOYMENT_HEALTH_CHECK_FAILED");
+            errBody.put("message", e.getMessage() != null ? e.getMessage() : "Pre-deployment health validation failed");
+            if (e.report() != null) {
+                errBody.put("report", e.report());
+            }
+            return ResponseEntity.status(HttpStatus.FAILED_DEPENDENCY).body(errBody);
         } catch (PromotionConflictException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
                 "error", "PROMOTION_CONFLICT",

@@ -11,8 +11,8 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(
       <div
         ref={ref}
         className={cn(
-          'bg-slate-900/70 border border-slate-800/80 rounded-2xl p-5 shadow-sm transition-all duration-150',
-          hover && 'hover:bg-slate-900 hover:border-slate-700/80 cursor-pointer',
+          'bg-zinc-900/40 border border-zinc-800/70 rounded-xl p-5 transition-all duration-100',
+          hover && 'hover:bg-zinc-900/70 hover:border-zinc-700/80 cursor-pointer',
           className
         )}
         {...props}
@@ -29,7 +29,7 @@ export const CardHeader: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
   children,
   ...props
 }) => (
-  <div className={cn('flex flex-col space-y-1.5 pb-3', className)} {...props}>
+  <div className={cn('flex flex-col space-y-1 pb-3', className)} {...props}>
     {children}
   </div>
 );
@@ -39,7 +39,7 @@ export const CardTitle: React.FC<React.HTMLAttributes<HTMLHeadingElement>> = ({
   children,
   ...props
 }) => (
-  <h3 className={cn('text-base font-semibold text-white tracking-tight', className)} {...props}>
+  <h3 className={cn('text-sm font-semibold text-zinc-100 tracking-tight', className)} {...props}>
     {children}
   </h3>
 );
@@ -49,7 +49,7 @@ export const CardDescription: React.FC<React.HTMLAttributes<HTMLParagraphElement
   children,
   ...props
 }) => (
-  <p className={cn('text-xs text-slate-400 leading-relaxed', className)} {...props}>
+  <p className={cn('text-xs text-zinc-400 leading-relaxed', className)} {...props}>
     {children}
   </p>
 );
@@ -58,18 +58,14 @@ export const CardContent: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
   className,
   children,
   ...props
-}) => (
-  <div className={cn('pt-1', className)} {...props}>
-    {children}
-  </div>
-);
+}) => <div className={cn('text-xs text-zinc-300', className)} {...props}>{children}</div>;
 
 export const CardFooter: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
   className,
   children,
   ...props
 }) => (
-  <div className={cn('pt-4 border-t border-slate-800/60 flex items-center justify-between', className)} {...props}>
+  <div className={cn('flex items-center pt-3 border-t border-zinc-800/60', className)} {...props}>
     {children}
   </div>
 );
