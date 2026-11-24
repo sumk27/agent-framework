@@ -34,7 +34,18 @@ Once started, all services are live and healthy:
 
 ---
 
-## 🧰 2. Everyday Developer Commands (`./dev.sh`)
+## 🎛️ Execution Modes & Observability Tiers
+
+### Execution Modes
+The platform supports two distinct execution paradigms:
+- **Standard Tool Calling** *(Default for conversational agents)*: The model returns structured tool call JSON turn-by-turn through conversation history.
+- **Code Mode** *(Best for data transformations, math, and batch MCP tools)*: The model writes a Python script that executes inside an AST-checked sandbox, querying `mcp.<service>.<tool>()` and keeping intermediate data in local memory.
+
+### Observability Tiers
+- **Minimal (Built-in)**: Exposes `/actuator/prometheus` and `/actuator/health` with structured stdout logging. **Zero extra containers and zero RAM overhead**.
+- **Full Analytics**: Boots Kafka event streaming + ClickHouse columnar OLAP for high-velocity token, cost, and latency analytics.
+
+---
 
 | Command | Purpose |
 |---|---|

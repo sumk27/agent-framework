@@ -321,4 +321,69 @@ class SpecParserTest {
         assertThat(spec.tools().catalog()).hasSize(3);
         assertThat(spec.tools().catalog()).contains("calculate_vat", "catalog/tools/lookup_order.yaml");
     }
+
+    @Test
+    void shouldDefaultExecutionModeToToolCalling() throws Exception {
+        String yaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: default-mode-agent
+              version: "1.0.0"
+              environment: dev
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            steps:
+              - id: step-1
+                modelClass: default
+            """;
+
+        AgentSpec spec = SpecParser.parseYaml(yaml);
+        assertThat(spec.executionMode()).isEqualTo("tool_calling");
+        assertThat(spec.isToolCalling()).isTrue();
+        assertThat(spec.isCodeMode()).isFalse();
+    }
+
+    @Test
+    void shouldParseExplicitCodeModeAndLegacyReact() throws Exception {
+        String codeModeYaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: code-mode-agent
+              version: "1.0.0"
+              environment: dev
+            executionMode: code_mode
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            """;
+
+        AgentSpec codeSpec = SpecParser.parseYaml(codeModeYaml);
+        assertThat(codeSpec.executionMode()).isEqualTo("code_mode");
+        assertThat(codeSpec.isCodeMode()).isTrue();
+        assertThat(codeSpec.isToolCalling()).isFalse();
+
+        String reactYaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: legacy-react-agent
+              version: "1.0.0"
+              environment: dev
+            executionMode: react
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            """;
+
+        AgentSpec reactSpec = SpecParser.parseYaml(reactYaml);
+        assertThat(reactSpec.executionMode()).isEqualTo("react");
+        assertThat(reactSpec.isToolCalling()).isTrue();
+        assertThat(reactSpec.isCodeMode()).isFalse();
+    }
 }

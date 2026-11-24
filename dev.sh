@@ -165,9 +165,9 @@ cmd_setup() {
 
     # Step 1: Profile Selection
     echo -e "${BOLD}[1/4] Select Setup Profile:${RESET}"
-    echo -e "  ${CYAN}1)${RESET} ${BOLD}🚀 Full Enterprise Stack${RESET} (Code Mode + Hybrid RAG + Observability + Web UI) [Recommended]"
-    echo -e "  ${CYAN}2)${RESET} ${BOLD}🦙 100% Local & Offline${RESET} (Local Ollama + Code Mode + Local Qdrant, Zero Cloud Keys)"
-    echo -e "  ${CYAN}3)${RESET} ${BOLD}⚡ Lightweight Dev Mode${RESET} (Minimal RAM: Control Plane + Python Worker only)"
+    echo -e "  ${CYAN}1)${RESET} ${BOLD}🚀 Full Enterprise Stack${RESET} (Code Mode + Tool Calling + RAG + Kafka/ClickHouse Analytics) [Recommended]"
+    echo -e "  ${CYAN}2)${RESET} ${BOLD}🦙 Local Developer & Offline${RESET} (Ollama + Code Mode + Tool Calling + Minimal Metrics, Zero Cloud Keys)"
+    echo -e "  ${CYAN}3)${RESET} ${BOLD}⚡ Lightweight Core${RESET} (Fastest: Control Plane + Python Worker + Built-in Metrics, <1 GB RAM)"
     echo -e "  ${CYAN}4)${RESET} ${BOLD}🛠️  Custom / Modular Checklist${RESET} (Select each feature manually)"
     echo -ne "Select profile [1-4] (Default: 1): "
     read -r profile_choice
@@ -175,7 +175,7 @@ cmd_setup() {
 
     local enable_code_mode="true"
     local enable_rag="true"
-    local enable_observability="true"
+    local obs_level="minimal"
     local enable_dashboards="false"
     local use_ollama="false"
     local ollama_model="llama3.2:1b"
@@ -212,17 +212,34 @@ cmd_setup() {
     fi
 
     # Step 3: Feature Customization based on Profile
-    if [ "$profile_choice" = "2" ]; then
+    if [ "$profile_choice" = "1" ]; then
+        enable_code_mode="true"
+        enable_rag="true"
+        obs_level="full"
+        enable_dashboards="false"
+        echo -e "\n${BOLD}[3/4] Feature Configuration Summary:${RESET}"
+        log_success "Execution Engines: Both Code Mode and Standard Tool Calling ENABLED"
+        log_success "Hybrid RAG: ENABLED (Qdrant Vector DB & BM25 Search)"
+        log_success "Observability: FULL ANALYTICS (Kafka Event Stream + ClickHouse Columnar OLAP)"
+    elif [ "$profile_choice" = "2" ]; then
         use_ollama="true"
         enable_code_mode="true"
         enable_rag="true"
-        enable_observability="false"
+        obs_level="minimal"
         enable_dashboards="false"
+        echo -e "\n${BOLD}[3/4] Feature Configuration Summary:${RESET}"
+        log_success "Execution Engines: Both Code Mode and Standard Tool Calling ENABLED"
+        log_success "LLM Engine: LOCAL OLLAMA (Model: $ollama_model)"
+        log_success "Hybrid RAG: ENABLED (Local Qdrant)"
+        log_success "Observability: MINIMAL (Prometheus metrics & health checks, zero RAM overhead)"
     elif [ "$profile_choice" = "3" ]; then
         enable_code_mode="true"
         enable_rag="false"
-        enable_observability="false"
+        obs_level="minimal"
         enable_dashboards="false"
+        echo -e "\n${BOLD}[3/4] Feature Configuration Summary:${RESET}"
+        log_success "Execution Engines: Code Mode & Standard Tool Calling ENABLED"
+        log_success "Observability: MINIMAL (Zero extra containers, <1 GB RAM)"
     elif [ "$profile_choice" = "4" ]; then
         echo -e "\n${BOLD}[3/4] Custom Feature Selection:${RESET}"
         echo -ne "Enable Code Mode (Python Sandbox & AST Gate)? [Y/n]: "
@@ -231,16 +248,19 @@ cmd_setup() {
         echo -ne "Enable Hybrid RAG (Qdrant Dense & Lexical BM25)? [Y/n]: "
         read -r rag_in; [[ "$rag_in" =~ ^[Nn] ]] && enable_rag="false" || enable_rag="true"
 
-        echo -ne "Enable Observability (Kafka Event Streaming & ClickHouse)? [Y/n]: "
-        read -r obs_in; [[ "$obs_in" =~ ^[Nn] ]] && enable_observability="false" || enable_observability="true"
+        echo -e "Observability Tier:"
+        echo -e "  1) Minimal (Prometheus /actuator/prometheus metrics + stdout logs, 0 extra containers)"
+        echo -e "  2) Full Analytics (Kafka event streaming + ClickHouse columnar OLAP)"
+        echo -ne "Select observability tier [1-2] (Default: 1): "
+        read -r obs_choice
+        if [ "$obs_choice" = "2" ]; then
+            obs_level="full"
+        else
+            obs_level="minimal"
+        fi
 
         echo -ne "Enable Developer GUI Dashboards (Redis Commander, Kafka UI)? [y/N]: "
         read -r dash_in; [[ "$dash_in" =~ ^[Yy] ]] && enable_dashboards="true" || enable_dashboards="false"
-    else
-        echo -e "\n${BOLD}[3/4] Feature Configuration Summary:${RESET}"
-        log_success "Code Mode: ENABLED (Sandbox, Pre-flight Gate, HITL Memoization)"
-        log_success "Hybrid RAG: ENABLED (Qdrant Vector DB & BM25 Search)"
-        log_success "Observability: ENABLED (Kafka Event Stream & ClickHouse)"
     fi
 
     # Step 4: Optional Cloud API Keys
@@ -277,7 +297,7 @@ WORKER_ENDPOINTS=http://python-worker-1:8000,http://python-worker-2:8000
 # Feature Toggles
 FEATURE_CODE_MODE=${enable_code_mode}
 FEATURE_RAG=${enable_rag}
-FEATURE_OBSERVABILITY=${enable_observability}
+FEATURE_OBSERVABILITY=${obs_level}
 FEATURE_DASHBOARDS=${enable_dashboards}
 
 # Local LLM & Ollama Configuration
@@ -327,15 +347,15 @@ cmd_start() {
         return
     fi
 
-    local services="dynamodb-local redis kafka python-worker-1 python-worker-2 control-plane-1 control-plane-2"
+    local services="dynamodb-local redis python-worker-1 python-worker-2 control-plane-1 control-plane-2"
     
     # Check if RAG is enabled
     if grep -q "FEATURE_RAG=true" .env 2>/dev/null; then
         services="$services qdrant"
     fi
-    # Check if Observability is enabled
-    if grep -q "FEATURE_OBSERVABILITY=true" .env 2>/dev/null; then
-        services="$services clickhouse"
+    # Check if Observability is full analytics (starts Kafka + ClickHouse)
+    if grep -E -q "FEATURE_OBSERVABILITY=(full|true)" .env 2>/dev/null; then
+        services="$services kafka clickhouse"
     fi
     # Check if Dashboards are enabled
     if grep -q "FEATURE_DASHBOARDS=true" .env 2>/dev/null; then

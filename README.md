@@ -45,12 +45,11 @@ Once started, the following services are live:
 
 ## 🌟 Core Capabilities
 
-### ⚡ 1. Code Mode on top of MCP
-- Progressive disclosure via compact Python type stubs (`McpSdkGenerator`), cutting prompt tokens by up to **98%**.
-- Pre-flight AST security gate (`< 2ms`) catching syntax errors, unapproved imports, and prohibited built-ins before execution.
-- Sandboxed Python execution with `mcp.<service>.<tool>(**kwargs)` and local in-memory data processing.
-- Human-in-the-Loop (HITL) approval pause with **idempotent memoized journal replay** (zero duplicate side-effects).
-- Iterative traceback & crash-frame local variable feedback loops for autonomous code healing.
+### ⚡ 1. Dual Execution Engines: Standard Tool Calling & Code Mode
+- **Standard Tool Calling**: Turn-by-turn conversational tool execution via structured JSON function calls.
+- **Code Mode on top of MCP**: Programmatic Python tool orchestration inside an AST-sandboxed runtime, cutting prompt tokens by up to **98%** with type stubs (`McpSdkGenerator`).
+- **Self-Healing Runtime**: Fast AST pre-flight gate (`< 2ms`) catching syntax/security violations + crash-frame local variable feedback loops.
+- **Journaled Replay**: Human-in-the-Loop (HITL) approval pause with idempotent memoized replay (zero duplicate side-effects).
 
 ### 🧠 2. Hybrid RAG (Dense Vector + BM25 Lexical)
 - High-velocity document sync via `/v1/rag/sync` with semantic paragraph chunking.
@@ -67,10 +66,9 @@ Once started, the following services are live:
 - **First-to-Prod Concurrency Control**: Optimistic CAS prevents branch collisions; stale dev branches are rejected with `HTTP 409 Conflict` until rebased.
 - **In-Flight Session Pinning**: Active conversations stay locked to their starting version across live upgrades.
 
-### 📊 5. Enterprise Observability & Streaming
-- Full OpenTelemetry GenAI semantic conventions tracing latency, model classes, token counts, and span trees.
-- Durable Kafka event streaming (`agent-run-results-v1`) to ClickHouse for columnar OLAP analytics.
-- Prometheus metrics endpoint at `/actuator/prometheus`.
+### 📊 5. Tiered Observability & Streaming
+- **Minimal (Built-in)**: Zero-overhead Prometheus metrics (`/actuator/prometheus`) and health endpoints with zero extra containers.
+- **Full Enterprise Analytics**: OpenTelemetry GenAI spans + Kafka execution streaming (`agent-run-results-v1`) to ClickHouse for columnar OLAP analytics.
 
 ---
 

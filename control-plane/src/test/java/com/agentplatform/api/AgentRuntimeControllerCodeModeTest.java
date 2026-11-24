@@ -34,6 +34,7 @@ class AgentRuntimeControllerCodeModeTest {
     private AgentRuntimeController controller;
     private AgentSpec codeModeSpec;
     private AgentSpec reactSpec;
+    private AgentSpec toolCallingSpec;
 
     @BeforeEach
     void setUp() {
@@ -84,6 +85,25 @@ class AgentRuntimeControllerCodeModeTest {
             HooksConfig.empty(),
             ScheduleConfig.empty(),
             "react"
+        );
+
+        toolCallingSpec = new AgentSpec(
+            "agentplatform.io/v1",
+            "AgentSpec",
+            new MetadataDef("tool-agent", "1.0.0", "1.0.0", "prod", "system", "Tool calling agent", List.of()),
+            "Chat with user using standard tool calling.",
+            null,
+            RBACConfig.defaultOpen(),
+            Map.of("fast", new ModelClassDef("openai", "gpt-4o-mini", 0.7, 1.0, 2000, List.of(), null)),
+            List.of(),
+            CacheConfig.defaultDisabled(),
+            CompactionConfig.defaultDisabled(),
+            new ToolCollectionDef(List.of(), List.of(), List.of(), List.of()),
+            VerificationConfig.empty(),
+            TelemetryConfig.defaultEnabled(),
+            HooksConfig.empty(),
+            ScheduleConfig.empty(),
+            "tool_calling"
         );
     }
 
@@ -144,6 +164,37 @@ class AgentRuntimeControllerCodeModeTest {
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().choices().get(0).message().get("content"))
             .contains("Hello from ReAct!");
+        verify(codeModeEngine, never()).executeWithHealing(anyString(), anyString(), any(), anyString(), anyString(), any(), anyInt());
+        verify(llmService, times(1)).generate(any());
+    }
+
+    @Test
+    void testChatCompletionsUsesStandardToolCallingWhenSpecIsToolCalling() {
+        when(gitopsService.getProdHead("tool-agent"))
+            .thenReturn(Optional.of(new GitOpsSyncService.ProdHead("tool-agent", "1.0.0", "c1", Instant.now())));
+        when(sessionRouter.resolveVersion(anyString(), eq("tool-agent"), anyString(), any()))
+            .thenReturn("1.0.0");
+        when(agentRepo.getSpec("default-tenant", "tool-agent", "1.0.0"))
+            .thenReturn(Optional.of(toolCallingSpec));
+
+        when(llmService.generate(any(LLMRequest.class)))
+            .thenReturn(new LLMResponse("Hello from Tool Calling!", "gpt-4o-mini", "openai", 50, 10, 60, 0.001, List.of()));
+
+        var req = new AgentRuntimeController.ChatCompletionRequest(
+            "tool-agent",
+            List.of(Map.of("role", "user", "content", "Hi")),
+            null,
+            false
+        );
+
+        ResponseEntity<AgentRuntimeController.ChatCompletionResponse> response = controller.createChatCompletion(req, "sess-789");
+
+        assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().choices().get(0).message().get("content"))
+            .contains("Hello from Tool Calling!");
+        assertThat(toolCallingSpec.isToolCalling()).isTrue();
+        assertThat(toolCallingSpec.isCodeMode()).isFalse();
         verify(codeModeEngine, never()).executeWithHealing(anyString(), anyString(), any(), anyString(), anyString(), any(), anyInt());
         verify(llmService, times(1)).generate(any());
     }

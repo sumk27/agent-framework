@@ -83,7 +83,7 @@ public record AgentSpec(
         HooksConfig hooks,
         ScheduleConfig schedule
     ) {
-        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, "react");
+        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, "tool_calling");
     }
 
     public AgentSpec(
@@ -101,7 +101,7 @@ public record AgentSpec(
         HooksConfig hooks,
         ScheduleConfig schedule
     ) {
-        this(apiVersion, kind, metadata, null, null, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, "react");
+        this(apiVersion, kind, metadata, null, null, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, "tool_calling");
     }
 
     public AgentSpec {
@@ -118,12 +118,17 @@ public record AgentSpec(
         telemetry = telemetry == null ? TelemetryConfig.defaultEnabled() : telemetry;
         hooks = hooks == null ? HooksConfig.empty() : hooks;
         schedule = schedule == null ? ScheduleConfig.empty() : schedule;
-        executionMode = (executionMode == null || executionMode.isBlank()) ? "react" : executionMode;
+        executionMode = (executionMode == null || executionMode.isBlank()) ? "tool_calling" : executionMode;
     }
 
     @JsonIgnore
     public boolean isCodeMode() {
         return "code_mode".equalsIgnoreCase(executionMode);
+    }
+
+    @JsonIgnore
+    public boolean isToolCalling() {
+        return !isCodeMode();
     }
 
     @JsonIgnore
