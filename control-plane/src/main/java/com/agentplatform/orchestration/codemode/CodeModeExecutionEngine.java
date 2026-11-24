@@ -206,7 +206,14 @@ public class CodeModeExecutionEngine {
                 30
             );
 
-            currentJournal = execResp.journal();
+            if (execResp == null) {
+                auditLogs.add(String.format("Attempt %d failed: Python worker returned null response", attempts));
+                currentFeedback = "Execution worker failed to return a response.";
+                currentCode = null;
+                continue;
+            }
+
+            currentJournal = execResp.journal() != null ? execResp.journal() : List.of();
 
             // 3. Check for Human Approval Interrupt
             if ("WAITING_APPROVAL".equalsIgnoreCase(execResp.status())) {
@@ -299,6 +306,7 @@ public class CodeModeExecutionEngine {
         sb.append("2. Use `mcp.<service>.<tool>(**kwargs)` to perform tool operations.\n");
         sb.append("3. Process, loop, and filter data locally in memory.\n");
         sb.append("4. Print only the final distilled answer or report using print().\n");
+        sb.append("5. DO NOT import tool services as modules (e.g. NEVER `import <service>`); all tools and services are pre-bound onto `mcp`.\n");
 
         return sb.toString();
     }

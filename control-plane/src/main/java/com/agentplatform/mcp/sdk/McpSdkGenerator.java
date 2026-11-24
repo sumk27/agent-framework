@@ -24,6 +24,7 @@ public class McpSdkGenerator {
         sb.append("# ====================================================================\n");
         sb.append("# CODE MODE ACTIVE: Programmatic Python Tool Orchestration\n");
         sb.append("# Write valid Python code using `mcp.<service>.<tool>(**kwargs)`.\n");
+        sb.append("# NOTE: Do NOT `import <service>`. All services and tools are pre-bound onto `mcp`.\n");
         sb.append("# Use loops, list comprehensions, and data transformations locally.\n");
         sb.append("# Intermediate data stays in worker memory; only print() final outputs.\n");
         sb.append("# ====================================================================\n\n");
