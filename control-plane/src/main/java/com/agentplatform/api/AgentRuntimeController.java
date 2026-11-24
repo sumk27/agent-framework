@@ -6,6 +6,7 @@ import com.agentplatform.llm.LLMProviderService;
 import com.agentplatform.llm.LLMRequest;
 import com.agentplatform.llm.LLMResponse;
 import com.agentplatform.llm.OutputSchemaValidator;
+import com.agentplatform.orchestration.codemode.CodeModeExecutionEngine;
 import com.agentplatform.repository.AgentRepository;
 import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.spec.model.ModelClassDef;
@@ -18,6 +19,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Universal Agent Runtime Controller.
@@ -33,6 +35,7 @@ public class AgentRuntimeController {
     private final LLMProviderService llmService;
     private final OpenTelemetryGenAIService telemetryService;
     private final @Nullable ToolExecutionController toolExecutionController;
+    private final @Nullable CodeModeExecutionEngine codeModeExecutionEngine;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
 
     public AgentRuntimeController(
@@ -42,7 +45,18 @@ public class AgentRuntimeController {
         LLMProviderService llmService,
         OpenTelemetryGenAIService telemetryService
     ) {
-        this(agentRepo, gitopsService, sessionRouter, llmService, telemetryService, null);
+        this(agentRepo, gitopsService, sessionRouter, llmService, telemetryService, null, null);
+    }
+
+    public AgentRuntimeController(
+        AgentRepository agentRepo,
+        GitOpsSyncService gitopsService,
+        SessionRouter sessionRouter,
+        LLMProviderService llmService,
+        OpenTelemetryGenAIService telemetryService,
+        @Nullable ToolExecutionController toolExecutionController
+    ) {
+        this(agentRepo, gitopsService, sessionRouter, llmService, telemetryService, toolExecutionController, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -52,7 +66,8 @@ public class AgentRuntimeController {
         SessionRouter sessionRouter,
         LLMProviderService llmService,
         OpenTelemetryGenAIService telemetryService,
-        @Nullable ToolExecutionController toolExecutionController
+        @Nullable ToolExecutionController toolExecutionController,
+        @Nullable CodeModeExecutionEngine codeModeExecutionEngine
     ) {
         this.agentRepo = agentRepo;
         this.gitopsService = gitopsService;
@@ -60,6 +75,7 @@ public class AgentRuntimeController {
         this.llmService = llmService;
         this.telemetryService = telemetryService;
         this.toolExecutionController = toolExecutionController;
+        this.codeModeExecutionEngine = codeModeExecutionEngine;
     }
 
     public record ChatCompletionRequest(
@@ -126,6 +142,35 @@ public class AgentRuntimeController {
                 }
                 return new ModelClassDef("openai", "gpt-4o-mini", 0.7, 1.0, 1000, List.of(), null);
             });
+
+        // 3a. If agent spec designates Code Mode, execute programmatically via CodeModeExecutionEngine
+        if (specOpt.isPresent() && specOpt.get().isCodeMode() && codeModeExecutionEngine != null) {
+            String runId = "run_" + UUID.randomUUID().toString().substring(0, 8);
+            CodeModeExecutionEngine.CodeModeRunResult codeResult = codeModeExecutionEngine.executeWithHealing(
+                runId,
+                agentName,
+                specOpt.get(),
+                userQuery,
+                sessionId,
+                null,
+                3
+            );
+            String responseText = "Agent [" + agentName + "@v" + pinnedVersion + "] (Code-Mode): " + codeResult.finalOutput();
+            telemetryService.recordSpan(new OpenTelemetryGenAIService.GenAISpan(
+                UUID.randomUUID().toString(), UUID.randomUUID().toString(), agentName,
+                modelClass.modelName(),
+                100, 100,
+                50L, 0.001, null,
+                Map.of("sessionId", sessionId, "mode", "code_mode", "attempts", String.valueOf(codeResult.attempts()), "status", codeResult.status())
+            ));
+            ChatCompletionResponse response = new ChatCompletionResponse(
+                runId, "chat.completion", System.currentTimeMillis() / 1000,
+                agentName,
+                List.of(new ChatCompletionResponse.Choice(0, Map.of("role", "assistant", "content", responseText), "stop")),
+                new ChatCompletionResponse.Usage(100, 100, 200)
+            );
+            return ResponseEntity.ok(response);
+        }
 
         String resolvedSystemPrompt = resolveSystemPrompt(agentName, specOpt);
 
@@ -230,6 +275,43 @@ public class AgentRuntimeController {
                 .data(Map.of("state", "STARTING", "agent", agentName, "model", modelClass.modelName())));
         } catch (IOException e) {
             emitter.completeWithError(e);
+            return emitter;
+        }
+
+        if (specOpt.isPresent() && specOpt.get().isCodeMode() && codeModeExecutionEngine != null) {
+            final AgentSpec codeSpec = specOpt.get();
+            CompletableFuture.runAsync(() -> {
+                try {
+                    emitter.send(SseEmitter.event().name("status")
+                        .data(Map.of("state", "CODE_MODE_GENERATING", "agent", agentName, "mode", "code_mode")));
+
+                    String runId = "stream_" + UUID.randomUUID().toString().substring(0, 8);
+                    CodeModeExecutionEngine.CodeModeRunResult codeResult = codeModeExecutionEngine.executeWithHealing(
+                        runId,
+                        agentName,
+                        codeSpec,
+                        prompt,
+                        sessId,
+                        null,
+                        3
+                    );
+
+                    for (String logLine : codeResult.auditLogs()) {
+                        emitter.send(SseEmitter.event().name("log").data(Map.of("log", logLine)));
+                    }
+
+                    emitter.send(SseEmitter.event().name("token").data(Map.of("chunk", codeResult.finalOutput())));
+                    emitter.send(SseEmitter.event().name("done").data(Map.of(
+                        "status", codeResult.status(),
+                        "sessionId", sessId,
+                        "attempts", codeResult.attempts(),
+                        "success", codeResult.success()
+                    )));
+                    emitter.complete();
+                } catch (Exception e) {
+                    emitter.completeWithError(e);
+                }
+            });
             return emitter;
         }
 
@@ -375,5 +457,62 @@ public class AgentRuntimeController {
         return "CRITICAL LANGUAGE REQUIREMENT: You MUST ALWAYS converse, answer, and speak ONLY in the English language. Never speak or output German or any other language under any circumstance.\n"
                 + baseInstructions + "\n"
                 + "Always introduce yourself as " + agentName + " and respond politely, accurately, and exclusively in English.";
+    }
+
+    public record DirectCodeModeRequest(
+        String prompt,
+        @Nullable String sessionId,
+        @Nullable String userId,
+        @Nullable String userToken,
+        @Nullable Integer maxRetries,
+        @Nullable List<Map<String, Object>> priorJournal,
+        @Nullable String priorApprovedCode
+    ) {}
+
+    @PostMapping("/agents/{name}/code-mode/execute")
+    public ResponseEntity<?> executeCodeModeDirect(
+        @PathVariable("name") String agentName,
+        @RequestBody DirectCodeModeRequest request
+    ) {
+        if (codeModeExecutionEngine == null) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE)
+                .body(Map.of("error", "CodeModeExecutionEngine is not configured"));
+        }
+
+        String sessionId = request.sessionId() != null ? request.sessionId() : UUID.randomUUID().toString();
+        String activeProdVersion = gitopsService.getProdHead(agentName)
+            .map(GitOpsSyncService.ProdHead::currentVersion)
+            .orElse("1.0.0");
+        String pinnedVersion = sessionRouter.resolveVersion(sessionId, agentName, activeProdVersion, agentRepo);
+
+        Optional<AgentSpec> specOpt = agentRepo.getSpec("default-tenant", agentName, pinnedVersion);
+        if (specOpt.isEmpty()) {
+            specOpt = gitopsService.getDevBranch(agentName, "main");
+        }
+        if (specOpt.isEmpty()) {
+            List<AgentSpec> all = agentRepo.listAllSpecs("default-tenant");
+            specOpt = all.stream().filter(s -> s.metadata().name().equalsIgnoreCase(agentName)).findFirst();
+        }
+
+        if (specOpt.isEmpty()) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.NOT_FOUND)
+                .body(Map.of("error", "Agent not found: " + agentName));
+        }
+
+        int retries = request.maxRetries() != null ? request.maxRetries() : 3;
+        String runId = "cm_" + UUID.randomUUID().toString().substring(0, 8);
+        var result = codeModeExecutionEngine.executeWithHealing(
+            runId,
+            agentName,
+            specOpt.get(),
+            request.prompt(),
+            request.userId() != null ? request.userId() : "system",
+            request.userToken(),
+            retries,
+            request.priorJournal(),
+            request.priorApprovedCode()
+        );
+
+        return ResponseEntity.ok(result);
     }
 }

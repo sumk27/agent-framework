@@ -1,0 +1,201 @@
+import pytest
+from typing import Any, Dict
+from agent_worker.code_mode_validator import CodeModeValidator
+from agent_worker.mcp_bridge import MCPBridge, CodeModeRunner, ApprovalInterruption
+from agent_worker.mcp_client import MCPClient
+
+
+class DummyMCPClient(MCPClient):
+    def __init__(self, name: str, mock_responses: Dict[str, Any]):
+        super().__init__(name=name, transport="http", url="http://dummy:8000")
+        self.mock_responses = mock_responses
+        self.invocations = []
+
+    async def invoke_tool(self, tool_name: str, arguments: Dict[str, Any], user_id: str, user_token=None, user_groups=None):
+        self.invocations.append({"tool": tool_name, "args": arguments})
+        if tool_name in self.mock_responses:
+            resp = self.mock_responses[tool_name]
+            if callable(resp):
+                return resp(arguments)
+            return resp
+        return {"status": "ok", "echo": arguments}
+
+
+def test_validator_syntax_valid():
+    code = """
+import json
+import math
+
+data = {"items": [1, 2, 3]}
+res = sum(data["items"])
+print(f"Total: {res}")
+"""
+    result = CodeModeValidator.validate_code(code)
+    assert result["valid"] is True
+    assert result["stage"] == "ALLOWED"
+    assert result["error"] is None
+
+
+def test_validator_syntax_error():
+    code = """
+def broken_fn(
+    print("missing closing paren")
+"""
+    result = CodeModeValidator.validate_code(code)
+    assert result["valid"] is False
+    assert result["stage"] == "SYNTAX_ERROR"
+    assert "SyntaxError" in result["error"]
+    assert result["line"] is not None
+
+
+def test_validator_security_forbidden_import():
+    code = """
+import os
+os.system("rm -rf /")
+"""
+    result = CodeModeValidator.validate_code(code)
+    assert result["valid"] is False
+    assert result["stage"] == "SECURITY_VIOLATION"
+    assert "os" in result["error"]
+
+
+def test_validator_security_forbidden_builtin():
+    code = """
+payload = "__import__('os').system('ls')"
+eval(payload)
+"""
+    result = CodeModeValidator.validate_code(code)
+    assert result["valid"] is False
+    assert result["stage"] == "SECURITY_VIOLATION"
+    assert "eval" in result["error"]
+
+
+def test_validator_security_forbidden_dunder():
+    code = """
+x = [].__class__.__bases__[0].__subclasses__()
+"""
+    result = CodeModeValidator.validate_code(code)
+    assert result["valid"] is False
+    assert result["stage"] == "SECURITY_VIOLATION"
+    assert "__class__" in result["error"] or "__subclasses__" in result["error"]
+
+
+def test_validator_extract_mcp_calls():
+    code = """
+orders = mcp.postgres.query(sql="SELECT * FROM orders")
+for o in orders:
+    mcp.slack.send_message(channel="#alerts", text=f"Order {o['id']}")
+"""
+    result = CodeModeValidator.validate_code(code)
+    assert result["valid"] is True
+    assert len(result["mcp_calls"]) == 2
+    assert result["mcp_calls"][0] == {"service": "postgres", "tool": "query", "line": 2}
+    assert result["mcp_calls"][1] == {"service": "slack", "tool": "send_message", "line": 4}
+
+
+def test_mcp_bridge_execution_and_stdout():
+    db_client = DummyMCPClient("postgres", {
+        "query": [{"id": 101, "amount": 250}, {"id": 102, "amount": 1500}]
+    })
+    slack_client = DummyMCPClient("slack", {
+        "send_message": {"sent": True}
+    })
+
+    bridge = MCPBridge(
+        mcp_clients={"postgres": db_client, "slack": slack_client},
+        user_id="alice"
+    )
+
+    code = """
+orders = mcp.postgres.query(sql="SELECT * FROM orders")
+vip_orders = [o for o in orders if o["amount"] > 1000]
+
+for v in vip_orders:
+    mcp.slack.send_message(channel="#vip", text=f"VIP order: {v['id']}")
+
+print(f"Processed {len(orders)} orders, flagged {len(vip_orders)} VIPs.")
+"""
+
+    res = CodeModeRunner.execute(code, bridge)
+    assert res["success"] is True
+    assert res["status"] == "COMPLETED"
+    assert "Processed 2 orders, flagged 1 VIPs." in res["stdout"]
+    assert len(db_client.invocations) == 1
+    assert len(slack_client.invocations) == 1
+    assert len(bridge.journal) == 2
+
+
+def test_mcp_bridge_approval_interruption():
+    stripe_client = DummyMCPClient("stripe", {
+        "refund": {"refund_id": "ref_123"}
+    })
+
+    bridge = MCPBridge(
+        mcp_clients={"stripe": stripe_client},
+        user_id="bob",
+        approval_required_tools={"stripe.refund"}
+    )
+
+    code = """
+print("Initiating refund")
+mcp.stripe.refund(charge_id="ch_999", amount=500)
+print("Refund finished")
+"""
+
+    res = CodeModeRunner.execute(code, bridge)
+    assert res["success"] is False
+    assert res["status"] == "WAITING_APPROVAL"
+    assert res["pendingApproval"] is not None
+    assert res["pendingApproval"]["service"] == "stripe"
+    assert res["pendingApproval"]["tool"] == "refund"
+    assert res["pendingApproval"]["arguments"]["amount"] == 500
+    assert len(stripe_client.invocations) == 0  # Blocked before invocation!
+
+
+def test_mcp_bridge_idempotent_journal_replay():
+    db_client = DummyMCPClient("postgres", {
+        "query": [{"id": 1}]
+    })
+    stripe_client = DummyMCPClient("stripe", {
+        "refund": {"refund_id": "ref_999"}
+    })
+
+    # Prior journal has memoized db.query call
+    prior_journal = [
+        {"service": "postgres", "tool": "query", "args": {"sql": "SELECT 1"}, "result": [{"id": 1}]}
+    ]
+
+    bridge = MCPBridge(
+        mcp_clients={"postgres": db_client, "stripe": stripe_client},
+        prior_journal=prior_journal
+    )
+
+    code = """
+res = mcp.postgres.query(sql="SELECT 1")
+mcp.stripe.refund(id=res[0]["id"])
+"""
+
+    res = CodeModeRunner.execute(code, bridge)
+    assert res["success"] is True
+    # db.query was memoized, so client was never invoked again!
+    assert len(db_client.invocations) == 0
+    # stripe was not in prior journal, so it executed
+    assert len(stripe_client.invocations) == 1
+
+
+def test_code_mode_runner_exception_captures_local_vars():
+    bridge = MCPBridge(mcp_clients={})
+    code = """
+a = 10
+b = 0
+data = {"status": "ACTIVE"}
+c = a / b
+"""
+    res = CodeModeRunner.execute(code, bridge)
+    assert res["success"] is False
+    assert res["status"] == "FAILED"
+    assert "ZeroDivisionError" in res["error"]
+    assert res["localVariables"] is not None
+    assert "a" in res["localVariables"]
+    assert res["localVariables"]["a"] == "10"
+    assert "data" in res["localVariables"]

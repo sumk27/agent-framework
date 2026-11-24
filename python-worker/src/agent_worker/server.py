@@ -13,6 +13,8 @@ from agent_worker.sandbox import ToolSandbox
 from agent_worker.mcp_client import MCPClient, AuthChallengeException
 from agent_worker.hooks import WorkerHookMiddleware, HookAction
 from agent_worker.langgraph_runner import execute_graph_spec, GraphRunResult
+from agent_worker.code_mode_validator import CodeModeValidator
+from agent_worker.mcp_bridge import MCPBridge, CodeModeRunner, ApprovalInterruption
 
 
 app = FastAPI(
@@ -74,6 +76,22 @@ class GraphRunRequest(BaseModel):
     entry_point: str = Field(description="Initial starting node")
     initial_state: Dict[str, Any] = Field(default_factory=dict, description="Initial state dictionary")
     max_steps: int = Field(default=25, description="Maximum iterations before cycle abort")
+
+
+class CodeModeValidateRequest(BaseModel):
+    code: str
+
+
+class CodeModeExecuteRequest(BaseModel):
+    code: str
+    mcp_servers: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    user_id: str = "system"
+    user_token: Optional[str] = None
+    user_groups: Optional[List[str]] = None
+    approval_required_tools: List[str] = Field(default_factory=list)
+    prior_journal: Optional[List[Dict[str, Any]]] = None
+    session_state: Optional[Dict[str, Any]] = None
+    timeout_seconds: int = 30
 
 
 @app.get("/health")
@@ -245,3 +263,63 @@ async def run_state_graph(req: GraphRunRequest):
             "history": [],
             "error": str(e),
         }
+
+
+@app.post("/v1/code-mode/validate")
+async def validate_code_mode(req: CodeModeValidateRequest):
+    """Pre-flight compilation & AST security validation in < 2ms."""
+    return CodeModeValidator.validate_code(req.code)
+
+
+@app.post("/v1/code-mode/execute")
+async def execute_code_mode(req: CodeModeExecuteRequest):
+    """Executes validated Python code in an isolated scope with live MCP tool binding."""
+    # 1. Pre-flight compile check
+    val = CodeModeValidator.validate_code(req.code)
+    if not val["valid"]:
+        return {
+            "success": False,
+            "status": "VALIDATION_FAILED",
+            "validation": val,
+            "error": val["error"],
+            "stdout": "",
+            "stderr": val["error"],
+            "durationMs": 0,
+            "journal": [],
+            "sessionState": req.session_state or {},
+            "localVariables": None,
+            "traceback": None,
+            "pendingApproval": None,
+        }
+
+    # 2. Build MCP Clients
+    mcp_clients: Dict[str, MCPClient] = {}
+    for name, cfg in req.mcp_servers.items():
+        mcp_clients[name] = MCPClient(
+            name=name,
+            transport=cfg.get("transport", "http"),
+            url=cfg.get("url"),
+            command=cfg.get("command"),
+            required_scopes=cfg.get("required_scopes"),
+        )
+
+    # 3. Initialize Bridge
+    bridge = MCPBridge(
+        mcp_clients=mcp_clients,
+        user_id=req.user_id,
+        user_token=req.user_token,
+        user_groups=req.user_groups,
+        approval_required_tools=set(req.approval_required_tools),
+        prior_journal=req.prior_journal,
+    )
+
+    # 4. Execute Code
+    res = CodeModeRunner.execute(
+        code=req.code,
+        bridge=bridge,
+        session_state=req.session_state,
+        timeout_seconds=req.timeout_seconds,
+    )
+    res["validation"] = val
+    return res
+

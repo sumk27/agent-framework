@@ -1,5 +1,7 @@
 package com.agentplatform.spec.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -10,6 +12,7 @@ import java.util.Map;
  * Universal Single Source of Truth for an AI Agent.
  * Completely declarative, version-controlled in Git, and portable.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record AgentSpec(
     @JsonProperty("apiVersion")
     String apiVersion,
@@ -55,8 +58,32 @@ public record AgentSpec(
     HooksConfig hooks,
 
     @Valid
-    ScheduleConfig schedule
+    ScheduleConfig schedule,
+
+    @JsonProperty("executionMode")
+    @org.jspecify.annotations.Nullable
+    String executionMode
 ) {
+    public AgentSpec(
+        String apiVersion,
+        String kind,
+        MetadataDef metadata,
+        @org.jspecify.annotations.Nullable String instructions,
+        @org.jspecify.annotations.Nullable Map<String, Object> inputSchema,
+        RBACConfig rbac,
+        Map<String, ModelClassDef> modelClasses,
+        List<StepDef> steps,
+        CacheConfig caching,
+        CompactionConfig compaction,
+        ToolCollectionDef tools,
+        VerificationConfig verification,
+        TelemetryConfig telemetry,
+        HooksConfig hooks,
+        ScheduleConfig schedule
+    ) {
+        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, "react");
+    }
+
     public AgentSpec(
         String apiVersion,
         String kind,
@@ -72,7 +99,7 @@ public record AgentSpec(
         HooksConfig hooks,
         ScheduleConfig schedule
     ) {
-        this(apiVersion, kind, metadata, null, null, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule);
+        this(apiVersion, kind, metadata, null, null, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, "react");
     }
 
     public AgentSpec {
@@ -89,8 +116,15 @@ public record AgentSpec(
         telemetry = telemetry == null ? TelemetryConfig.defaultEnabled() : telemetry;
         hooks = hooks == null ? HooksConfig.empty() : hooks;
         schedule = schedule == null ? ScheduleConfig.empty() : schedule;
+        executionMode = (executionMode == null || executionMode.isBlank()) ? "react" : executionMode;
     }
 
+    @JsonIgnore
+    public boolean isCodeMode() {
+        return "code_mode".equalsIgnoreCase(executionMode);
+    }
+
+    @JsonIgnore
     public VersionMigrationPolicy migrationPolicy() {
         return metadata != null ? metadata.effectiveMigrationPolicy() : VersionMigrationPolicy.PIN_TO_OLD;
     }

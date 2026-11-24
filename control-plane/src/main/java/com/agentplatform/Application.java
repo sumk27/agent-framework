@@ -156,9 +156,8 @@ public class Application {
 
     @Bean
     public EphemeralStateStore ephemeralStateStore(RedisClientProvider redisProvider) {
-        var conn = redisProvider.connection();
-        if (redisProvider.isConnected() && conn != null) {
-            return new RedisEphemeralStateStore(conn);
+        if (redisProvider.isConnected()) {
+            return new RedisEphemeralStateStore(redisProvider.connection());
         }
         return new InMemoryEphemeralStateStore();
     }
@@ -170,9 +169,8 @@ public class Application {
 
     @Bean
     public PlatformStorage platformStorage(RedisClientProvider redisProvider) {
-        var conn = redisProvider.connection();
-        if (redisProvider.isConnected() && conn != null) {
-            return new RedisStorage(conn);
+        if (redisProvider.isConnected()) {
+            return new RedisStorage(redisProvider.connection());
         }
         return new InMemoryStorage();
     }
@@ -267,6 +265,17 @@ public class Application {
     @Bean
     public com.agentplatform.orchestration.activity.RemoteWorkerClient remoteWorkerClient() {
         return new com.agentplatform.orchestration.activity.RemoteWorkerClient();
+    }
+
+    @Bean
+    public com.agentplatform.orchestration.codemode.CodeModeExecutionEngine codeModeExecutionEngine(
+            com.agentplatform.orchestration.activity.RemoteWorkerClient workerClient,
+            @Value("${agentplatform.worker.endpoints:http://localhost:8000}") String workerEndpoints,
+            com.agentplatform.llm.LLMProviderService llmService,
+            com.agentplatform.orchestration.hooks.HookExecutionEngine hookEngine) {
+        String primaryWorker = workerEndpoints.split(",")[0].trim();
+        return new com.agentplatform.orchestration.codemode.CodeModeExecutionEngine(
+                workerClient, primaryWorker, llmService, hookEngine, null);
     }
 
     @Bean

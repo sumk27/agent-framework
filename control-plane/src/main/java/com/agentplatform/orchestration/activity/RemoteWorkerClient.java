@@ -10,6 +10,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -33,6 +34,26 @@ public class RemoteWorkerClient {
         String stderr,
         String traceback,
         long durationMs
+    ) {}
+    public record CodeModeValidateResponse(
+        boolean valid,
+        @Nullable String stage,
+        @Nullable String error,
+        @Nullable Integer line,
+        @Nullable Integer offset
+    ) {}
+    public record CodeModeExecuteResponse(
+        boolean success,
+        String status,
+        String stdout,
+        String stderr,
+        long durationMs,
+        List<Map<String, Object>> journal,
+        Map<String, Object> sessionState,
+        @Nullable String error,
+        @Nullable Map<String, String> localVariables,
+        @Nullable String traceback,
+        @Nullable Map<String, Object> pendingApproval
     ) {}
 
     public RemoteWorkerClient() {
@@ -222,6 +243,136 @@ public class RemoteWorkerClient {
             return new ToolTestResponse(false, 0, 0, 1, "", "HTTP " + response.statusCode(), "Remote worker returned status " + response.statusCode(), 0L);
         } catch (Exception e) {
             return new ToolTestResponse(false, 0, 0, 1, "", e.getMessage(), e.getClass().getSimpleName() + ": " + e.getMessage(), 0L);
+        }
+    }
+
+    /**
+     * Pre-flight validates Python code syntax and AST security rules.
+     */
+    public CodeModeValidateResponse validateCodeMode(String workerBaseUrl, String code) {
+        try {
+            Map<String, Object> payload = Map.of("code", code);
+            String json = objectMapper.writeValueAsString(payload);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(workerBaseUrl.replaceAll("/+$", "") + "/v1/code-mode/validate"))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(5))
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                Map<?, ?> map = objectMapper.readValue(response.body(), Map.class);
+                boolean valid = Boolean.TRUE.equals(map.get("valid"));
+                String stage = map.get("stage") != null ? map.get("stage").toString() : null;
+                String error = map.get("error") != null ? map.get("error").toString() : null;
+                Integer line = map.get("line") instanceof Number num ? num.intValue() : null;
+                Integer offset = map.get("offset") instanceof Number num ? num.intValue() : null;
+                return new CodeModeValidateResponse(valid, stage, error, line, offset);
+            }
+            return new CodeModeValidateResponse(false, "HTTP_ERROR", "Worker returned HTTP " + response.statusCode(), null, null);
+        } catch (Exception e) {
+            return new CodeModeValidateResponse(false, "CLIENT_ERROR", e.getMessage(), null, null);
+        }
+    }
+
+    /**
+     * Executes validated Python code in the worker sandbox with live MCP bindings.
+     */
+    public CodeModeExecuteResponse executeCodeMode(
+        String workerBaseUrl,
+        String code,
+        Map<String, Map<String, Object>> mcpServers,
+        String userId,
+        @Nullable String userToken,
+        List<String> approvalRequiredTools,
+        @Nullable List<Map<String, Object>> priorJournal,
+        @Nullable Map<String, Object> sessionState,
+        int timeoutSeconds
+    ) {
+        try {
+            Map<String, Object> payload = new HashMap<>();
+            payload.put("code", code);
+            payload.put("mcp_servers", mcpServers);
+            payload.put("user_id", userId);
+            if (userToken != null) payload.put("user_token", userToken);
+            payload.put("approval_required_tools", approvalRequiredTools);
+            if (priorJournal != null) payload.put("prior_journal", priorJournal);
+            if (sessionState != null) payload.put("session_state", sessionState);
+            payload.put("timeout_seconds", timeoutSeconds);
+
+            String json = objectMapper.writeValueAsString(payload);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(workerBaseUrl.replaceAll("/+$", "") + "/v1/code-mode/execute"))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(timeoutSeconds + 5L))
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                Map<?, ?> map = objectMapper.readValue(response.body(), Map.class);
+                boolean success = Boolean.TRUE.equals(map.get("success"));
+                String status = map.get("status") != null ? map.get("status").toString() : "UNKNOWN";
+                String stdout = map.get("stdout") != null ? map.get("stdout").toString() : "";
+                String stderr = map.get("stderr") != null ? map.get("stderr").toString() : "";
+                long dur = map.get("durationMs") instanceof Number num ? num.longValue() : 0L;
+
+                java.util.List<Map<String, Object>> journal = new java.util.ArrayList<>();
+                if (map.get("journal") instanceof java.util.List<?> list) {
+                    for (Object item : list) {
+                        if (item instanceof Map<?, ?> m) {
+                            Map<String, Object> copy = new HashMap<>();
+                            for (Map.Entry<?, ?> entry : m.entrySet()) {
+                                copy.put(String.valueOf(entry.getKey()), entry.getValue());
+                            }
+                            journal.add(copy);
+                        }
+                    }
+                }
+
+                Map<String, Object> sState = new HashMap<>();
+                if (map.get("sessionState") instanceof Map<?, ?> m) {
+                    for (Map.Entry<?, ?> entry : m.entrySet()) {
+                        sState.put(String.valueOf(entry.getKey()), entry.getValue());
+                    }
+                }
+
+                String error = map.get("error") != null ? map.get("error").toString() : null;
+
+                Map<String, String> localVars = null;
+                if (map.get("localVariables") instanceof Map<?, ?> m) {
+                    localVars = new HashMap<>();
+                    for (Map.Entry<?, ?> entry : m.entrySet()) {
+                        localVars.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+                    }
+                }
+
+                String tb = map.get("traceback") != null ? map.get("traceback").toString() : null;
+
+                Map<String, Object> pendingApproval = null;
+                if (map.get("pendingApproval") instanceof Map<?, ?> m) {
+                    pendingApproval = new HashMap<>();
+                    for (Map.Entry<?, ?> entry : m.entrySet()) {
+                        pendingApproval.put(String.valueOf(entry.getKey()), entry.getValue());
+                    }
+                }
+
+                return new CodeModeExecuteResponse(
+                    success, status, stdout, stderr, dur, journal, sState, error, localVars, tb, pendingApproval
+                );
+            }
+            return new CodeModeExecuteResponse(
+                false, "HTTP_ERROR", "", "Worker HTTP " + response.statusCode(), 0L, java.util.List.of(), Map.of(),
+                "Remote worker returned HTTP " + response.statusCode(), null, null, null
+            );
+        } catch (Exception e) {
+            return new CodeModeExecuteResponse(
+                false, "CLIENT_ERROR", "", e.getMessage() != null ? e.getMessage() : "Client error", 0L, java.util.List.of(), Map.of(),
+                e.getMessage(), null, null, null
+            );
         }
     }
 }

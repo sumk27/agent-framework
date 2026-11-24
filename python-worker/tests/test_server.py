@@ -72,3 +72,37 @@ async def test_worker_execute_large_output_truncated():
         assert "Line 0:" in data["output"]
         assert "Line 199:" in data["output"]
 
+
+@pytest.mark.asyncio
+async def test_worker_code_mode_validate():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # Valid code
+        res1 = await client.post("/v1/code-mode/validate", json={"code": "x = 10\nprint(x)"})
+        assert res1.status_code == 200
+        assert res1.json()["valid"] is True
+
+        # Syntax error
+        res2 = await client.post("/v1/code-mode/validate", json={"code": "def fn(\nprint('bad')"})
+        assert res2.status_code == 200
+        assert res2.json()["valid"] is False
+        assert res2.json()["stage"] == "SYNTAX_ERROR"
+
+
+@pytest.mark.asyncio
+async def test_worker_code_mode_execute():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = {
+            "code": "data = [1, 2, 3]\nprint(f'Sum: {sum(data)}')",
+            "mcp_servers": {},
+            "user_id": "test_user"
+        }
+        res = await client.post("/v1/code-mode/execute", json=payload)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["success"] is True
+        assert data["status"] == "COMPLETED"
+        assert "Sum: 6" in data["stdout"]
+
+
