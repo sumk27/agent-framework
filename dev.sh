@@ -382,9 +382,14 @@ cmd_start() {
     fi
 
     if [ ! -f .env ]; then
-        log_warn "No .env found. Running interactive setup first..."
-        cmd_setup
-        return
+        if [ -f .env.example ]; then
+            cp .env.example .env
+            log_info "No .env found; auto-seeded default configuration from .env.example"
+        else
+            log_warn "No .env found. Running interactive setup first..."
+            cmd_setup
+            return
+        fi
     fi
 
     # Read DEPLOYMENT_TIER from .env if not specified as argument

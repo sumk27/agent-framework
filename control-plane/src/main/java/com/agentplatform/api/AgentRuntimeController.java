@@ -460,14 +460,33 @@ public class AgentRuntimeController {
     }
 
     public record DirectCodeModeRequest(
-        String prompt,
+        @Nullable String prompt,
+        @Nullable String task,
         @Nullable String sessionId,
         @Nullable String userId,
         @Nullable String userToken,
         @Nullable Integer maxRetries,
         @Nullable List<Map<String, Object>> priorJournal,
         @Nullable String priorApprovedCode
-    ) {}
+    ) {
+        public DirectCodeModeRequest(
+            @Nullable String prompt,
+            @Nullable String sessionId,
+            @Nullable String userId,
+            @Nullable String userToken,
+            @Nullable Integer maxRetries,
+            @Nullable List<Map<String, Object>> priorJournal,
+            @Nullable String priorApprovedCode
+        ) {
+            this(prompt, null, sessionId, userId, userToken, maxRetries, priorJournal, priorApprovedCode);
+        }
+
+        public String effectivePrompt() {
+            if (prompt != null && !prompt.isBlank()) return prompt;
+            if (task != null && !task.isBlank()) return task;
+            return "Execute code mode task";
+        }
+    }
 
     @PostMapping("/agents/{name}/code-mode/execute")
     public ResponseEntity<?> executeCodeModeDirect(
@@ -505,7 +524,7 @@ public class AgentRuntimeController {
             runId,
             agentName,
             specOpt.get(),
-            request.prompt(),
+            request.effectivePrompt(),
             request.userId() != null ? request.userId() : "system",
             request.userToken(),
             retries,

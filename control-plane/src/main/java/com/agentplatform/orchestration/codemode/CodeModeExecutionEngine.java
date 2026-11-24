@@ -152,12 +152,13 @@ public class CodeModeExecutionEngine {
 
                 String systemPrompt = buildSystemPrompt(spec, sdkHeader, currentFeedback, null);
                 ModelClassDef modelClass = resolveModelClass(spec);
+                String safePrompt = (userPrompt != null && !userPrompt.isBlank()) ? userPrompt : "Execute code mode task";
 
                 LLMResponse llmResp = llmService.generate(new LLMRequest(
-                    userPrompt,
+                    safePrompt,
                     List.of(
                         Map.of("role", "system", "content", systemPrompt),
-                        Map.of("role", "user", "content", userPrompt)
+                        Map.of("role", "user", "content", safePrompt)
                     ),
                     modelClass,
                     null,
