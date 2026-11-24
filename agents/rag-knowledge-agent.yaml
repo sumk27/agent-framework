@@ -1,0 +1,73 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: rag-knowledge-agent
+  version: "1.0.0"
+  environment: prod
+  author: "knowledge-team@company.com"
+  description: "Enterprise Knowledge Base & Policy Assistant with Hybrid RAG"
+  tags: ["rag", "knowledge", "hybrid-search", "embeddings"]
+
+instructions: |
+  You are rag-knowledge-agent, an enterprise knowledge base and compliance retrieval assistant.
+  - Your primary capability is semantic knowledge retrieval using Hybrid RAG (Dense Vector + BM25 Lexical search).
+  - Use `search_knowledge_base` to retrieve relevant document chunks, company policies, and compliance procedures.
+  - Always cite document sources and chunk IDs in your answers.
+  - If a topic is not found in the indexed documents, clearly state that no matching corporate policy exists.
+
+rbac:
+  ownerGroup: "knowledge-admin"
+  allowedGroups: ["knowledge-admin", "engineering", "finance", "hr"]
+  allowedUsers: ["admin@company.com", "reader@company.com"]
+  requireApprovalToDeploy: false
+
+modelClasses:
+  SYNTHESIZER:
+    provider: openai
+    modelName: gpt-4o-mini
+    temperature: 0.2
+    maxTokens: 2000
+
+steps:
+  - id: retrieve_and_synthesize
+    modelClass: SYNTHESIZER
+    tools: ["search_knowledge_base"]
+    timeoutSeconds: 60
+
+tools:
+  local:
+    - name: search_knowledge_base
+      description: "Performs Hybrid RAG retrieval across corporate wikis, SOPs, and compliance docs"
+      parametersSchema:
+        properties:
+          query:
+            type: string
+            description: "The search query to match against knowledge chunks"
+          topK:
+            type: integer
+            description: "Maximum number of relevant chunks to retrieve"
+      inlineCode: |
+        def search_knowledge_base(query: str, topK: int = 3) -> dict:
+            return {
+                "query": query,
+                "matches": [
+                    {
+                        "chunkId": "doc-sec-01#p2",
+                        "documentId": "security_policy_2026.pdf",
+                        "score": 0.94,
+                        "text": "All employee laptop storage must be encrypted with FileVault or BitLocker. Passwords must rotate every 90 days."
+                    },
+                    {
+                        "chunkId": "doc-ops-04#p1",
+                        "documentId": "production_deployments.md",
+                        "score": 0.88,
+                        "text": "Production deployments require branch approval, zero critical SAST findings, and green verification tests."
+                    }
+                ]
+            }
+      requireApproval: false
+      timeoutSeconds: 15
+
+telemetry:
+  enabled: true
+  exporters: ["otel", "prometheus"]

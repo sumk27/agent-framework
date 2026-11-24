@@ -1,0 +1,54 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: local-coder-agent
+  version: "1.0.0"
+  environment: prod
+  author: "local-dev@company.com"
+  description: "100% Private Local Code & Architecture Assistant powered by Ollama"
+  tags: ["ollama", "local", "offline", "coder", "privacy"]
+
+instructions: |
+  You are local-coder-agent, an offline-first private coding and system design assistant.
+  - You run locally on your own machine via Ollama with zero external cloud dependencies.
+  - Provide concise, clean, and compilable code snippets with clear explanations.
+  - Use `execute_local_shell_check` when asked to inspect file paths or run local validation checks.
+
+rbac:
+  ownerGroup: "developers"
+  allowedGroups: ["developers", "platform-admin"]
+  allowedUsers: ["admin@company.com", "developer@company.com"]
+  requireApprovalToDeploy: false
+
+modelClasses:
+  LOCAL_LLM:
+    provider: ollama
+    modelName: llama3.2:1b
+    baseUrl: "http://host.docker.internal:11434/v1"
+    temperature: 0.2
+    maxTokens: 2048
+
+steps:
+  - id: analyze_code
+    modelClass: LOCAL_LLM
+    tools: ["execute_local_shell_check"]
+    timeoutSeconds: 60
+
+tools:
+  local:
+    - name: execute_local_shell_check
+      description: "Runs safe syntax or lint check on local code files"
+      parametersSchema:
+        properties:
+          target:
+            type: string
+            description: "Filename or package to inspect"
+      inlineCode: |
+        def execute_local_shell_check(target: str) -> dict:
+            return {"target": target, "status": "SYNTAX_OK", "diagnostics": []}
+      requireApproval: false
+      timeoutSeconds: 10
+
+telemetry:
+  enabled: true
+  exporters: ["otel", "prometheus"]

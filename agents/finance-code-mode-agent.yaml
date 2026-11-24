@@ -1,0 +1,69 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: finance-code-mode-agent
+  version: "1.0.0"
+  environment: prod
+  author: "finance-ops@company.com"
+  description: "Autonomous Financial Reconciliation & Code Mode Ledger Aggregator"
+  tags: ["finance", "reconciliation", "code-mode", "mcp"]
+
+instructions: |
+  You are finance-code-mode-agent, an enterprise financial reconciliation assistant.
+  - You operate strictly in CODE MODE.
+  - Write clean Python scripts using the pre-bound `mcp` object (e.g. `mcp.postgres.query()`).
+  - Filter and aggregate high-volume order ledgers locally in memory before printing results.
+  - Handle sensitive transfers via `mcp.treasury.transfer_funds()`, which automatically triggers Human-in-the-Loop review.
+  - Print concise final totals and ledger reconciliation summaries.
+
+rbac:
+  ownerGroup: "finance"
+  allowedGroups: ["finance", "platform-admin"]
+  allowedUsers: ["alice@company.com", "admin@company.com"]
+  requireApprovalToDeploy: false
+
+modelClasses:
+  CODE_REASONER:
+    provider: openai
+    modelName: gpt-4o-mini
+    temperature: 0.1
+    maxTokens: 2500
+
+steps:
+  - id: reconcile_ledger
+    modelClass: CODE_REASONER
+    timeoutSeconds: 60
+
+tools:
+  local:
+    - name: compute_vat
+      description: "Computes regional VAT rates for financial orders"
+      parametersSchema:
+        properties:
+          amount:
+            type: number
+      inlineCode: |
+        def compute_vat(amount: float) -> dict:
+            rate = 0.20
+            vat = round(amount * rate, 2)
+            return {"amount": amount, "vat": vat, "total": round(amount + vat, 2)}
+      requireApproval: false
+      timeoutSeconds: 15
+
+  mcp:
+    - name: postgres
+      scope: group
+      transport: sse
+      url: "https://postgres.internal/sse"
+      requireApproval: false
+
+    - name: treasury
+      scope: group
+      transport: sse
+      url: "https://treasury.internal/sse"
+      requireApproval: true
+
+executionMode: code_mode
+telemetry:
+  enabled: true
+  exporters: ["otel", "prometheus"]
