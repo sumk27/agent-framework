@@ -367,7 +367,7 @@ public class ToolExecutionController {
                                         current.rbac(), current.modelClasses(), current.steps(), current.caching(),
                                         current.compaction(),
                                         newTools, current.verification(), current.telemetry(), current.hooks(),
-                                        current.schedule());
+                                        current.schedule(), current.executionMode());
 
                         gitopsService.deployToDev(branch, updatedSpec);
                         return ResponseEntity.ok(Map.of(

@@ -320,7 +320,8 @@ public class ToolCatalogService {
             rawSpec.verification(),
             rawSpec.telemetry(),
             rawSpec.hooks(),
-            rawSpec.schedule()
+            rawSpec.schedule(),
+            rawSpec.executionMode()
         );
     }
 

@@ -5,6 +5,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
 import java.util.Map;
 
@@ -24,11 +26,11 @@ public record AgentSpec(
     MetadataDef metadata,
 
     @JsonProperty("instructions")
-    @org.jspecify.annotations.Nullable
+    @Nullable
     String instructions,
 
     @JsonProperty("inputSchema")
-    @org.jspecify.annotations.Nullable
+    @Nullable
     Map<String, Object> inputSchema,
     
     @Valid
@@ -61,15 +63,15 @@ public record AgentSpec(
     ScheduleConfig schedule,
 
     @JsonProperty("executionMode")
-    @org.jspecify.annotations.Nullable
+    @Nullable
     String executionMode
 ) {
     public AgentSpec(
         String apiVersion,
         String kind,
         MetadataDef metadata,
-        @org.jspecify.annotations.Nullable String instructions,
-        @org.jspecify.annotations.Nullable Map<String, Object> inputSchema,
+        @Nullable String instructions,
+        @Nullable Map<String, Object> inputSchema,
         RBACConfig rbac,
         Map<String, ModelClassDef> modelClasses,
         List<StepDef> steps,
@@ -126,6 +128,6 @@ public record AgentSpec(
 
     @JsonIgnore
     public VersionMigrationPolicy migrationPolicy() {
-        return metadata != null ? metadata.effectiveMigrationPolicy() : VersionMigrationPolicy.PIN_TO_OLD;
+        return metadata.effectiveMigrationPolicy();
     }
 }

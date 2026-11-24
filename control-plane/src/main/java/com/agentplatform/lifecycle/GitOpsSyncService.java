@@ -298,6 +298,8 @@ public class GitOpsSyncService {
                 currentDev.metadata().description(),
                 currentDev.metadata().tags()
             ),
+            currentDev.instructions(),
+            currentDev.inputSchema(),
             currentDev.rbac(),
             currentDev.modelClasses(),
             currentDev.steps(),
@@ -307,7 +309,8 @@ public class GitOpsSyncService {
             currentDev.verification(),
             currentDev.telemetry(),
             currentDev.hooks(),
-            currentDev.schedule()
+            currentDev.schedule(),
+            currentDev.executionMode()
         );
 
         deployToDev(branchName, rebasedSpec);
