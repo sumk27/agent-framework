@@ -34,14 +34,38 @@ Once started, all services are live and healthy:
 
 ---
 
-## 🎛️ Execution Modes & Observability Tiers
+## 🎛️ Architecture Options & Deployment Footprints
 
-### Execution Modes
-The platform supports two distinct execution paradigms:
+### 1. Dual Execution Engines
 - **Standard Tool Calling** *(Default for conversational agents)*: The model returns structured tool call JSON turn-by-turn through conversation history.
 - **Code Mode** *(Best for data transformations, math, and batch MCP tools)*: The model writes a Python script that executes inside an AST-checked sandbox, querying `mcp.<service>.<tool>()` and keeping intermediate data in local memory.
 
-### Observability Tiers
+### 2. LLM Runtimes: Local vs. Cloud
+- **Local Ollama (100% Private, Free, Offline)**:
+  - Runs natively on your machine (`http://localhost:11434` or `host.docker.internal:11434`).
+  - Zero cloud keys required; zero token/data exfiltration.
+  - Tested with `llama3.2:1b`, `qwen2.5-coder`, `mistral`, and `deepseek-r1`.
+  - Bound via `USE_OLLAMA=true` and [local-coder-agent.yaml](file:///Users/sumeet/workspace/agent-framework/agents/local-coder-agent.yaml).
+- **Cloud Providers (Frontier Capabilities)**:
+  - Frontier models from OpenAI (`gpt-4o`, `gpt-4o-mini`) and Anthropic (`claude-3-7-sonnet`).
+  - Requires `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`.
+
+### 3. Feature: Hybrid RAG (Retrieval-Augmented Generation)
+- **Dense Vector Search (Qdrant)** + **BM25 Lexical Keyword Matching** with Reciprocal Rank Fusion (RRF).
+- **Chunk-Level RBAC Access Control**: Enforces document ACLs (`ownerGroup`, `allowedGroups`, `classification`) before chunks enter the agent's context window.
+- Ingestion via `/v1/rag/sync` and query via `/v1/rag/search` or [rag-knowledge-agent.yaml](file:///Users/sumeet/workspace/agent-framework/agents/rag-knowledge-agent.yaml).
+
+### 4. Docker Deployment Footprints: Full vs. Hybrid vs. None
+- **Full Fleet (`./dev.sh start full` or `./dev.sh start`)**:
+  - Entire stack containerized (Control Plane x2, Workers x2, Redis, DBs, UI).
+  - Best for production simulation, CI/CD, and multi-node cluster verification.
+- **Hybrid Dev (`./dev.sh start hybrid` / `./dev.sh start infra`)**:
+  - Backing storage (Redis, DynamoDB, Qdrant) runs in Docker.
+  - Control Plane (`mvn spring-boot:run`) and Python Worker (`uv run uvicorn`) run on your host machine for instant hot reload, breakpoint debugging, and direct Ollama connection.
+- **None / Zero Docker (`./dev.sh start none`)**:
+  - 100% bare metal; zero Docker containers required.
+
+### 5. Observability Tiers
 - **Minimal (Built-in)**: Exposes `/actuator/prometheus` and `/actuator/health` with structured stdout logging. **Zero extra containers and zero RAM overhead**.
 - **Full Analytics**: Boots Kafka event streaming + ClickHouse columnar OLAP for high-velocity token, cost, and latency analytics.
 

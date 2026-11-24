@@ -70,6 +70,11 @@ Once started, the following services are live:
 - **Minimal (Built-in)**: Zero-overhead Prometheus metrics (`/actuator/prometheus`) and health endpoints with zero extra containers.
 - **Full Enterprise Analytics**: OpenTelemetry GenAI spans + Kafka execution streaming (`agent-run-results-v1`) to ClickHouse for columnar OLAP analytics.
 
+### 🐳 6. Flexible Docker Deployment Tiers
+- **Full Fleet (`./dev.sh start full`)**: All platform containers orchestrated via Docker Compose.
+- **Hybrid Dev (`./dev.sh start hybrid`)**: Backing storage (Redis, DynamoDB, Qdrant) in Docker; Control Plane & Python Worker run on host for live reload and instant debugging.
+- **None / Bare Metal (`./dev.sh start none`)**: 100% host execution with zero Docker containers.
+
 ---
 
 ## 🧪 Developer CLI (`./dev.sh`)

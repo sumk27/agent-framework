@@ -179,6 +179,7 @@ cmd_setup() {
     local enable_dashboards="false"
     local use_ollama="false"
     local ollama_model="llama3.2:1b"
+    local deploy_tier="full"
 
     # Step 2: Ollama / Local Model Detection
     echo -e "\n${BOLD}[2/4] Local LLM & Ollama Configuration:${RESET}"
@@ -217,29 +218,35 @@ cmd_setup() {
         enable_rag="true"
         obs_level="full"
         enable_dashboards="false"
+        deploy_tier="full"
         echo -e "\n${BOLD}[3/4] Feature Configuration Summary:${RESET}"
         log_success "Execution Engines: Both Code Mode and Standard Tool Calling ENABLED"
         log_success "Hybrid RAG: ENABLED (Qdrant Vector DB & BM25 Search)"
         log_success "Observability: FULL ANALYTICS (Kafka Event Stream + ClickHouse Columnar OLAP)"
+        log_success "Docker Footprint: FULL FLEET (All containers in Docker)"
     elif [ "$profile_choice" = "2" ]; then
         use_ollama="true"
         enable_code_mode="true"
         enable_rag="true"
         obs_level="minimal"
         enable_dashboards="false"
+        deploy_tier="full"
         echo -e "\n${BOLD}[3/4] Feature Configuration Summary:${RESET}"
         log_success "Execution Engines: Both Code Mode and Standard Tool Calling ENABLED"
         log_success "LLM Engine: LOCAL OLLAMA (Model: $ollama_model)"
         log_success "Hybrid RAG: ENABLED (Local Qdrant)"
         log_success "Observability: MINIMAL (Prometheus metrics & health checks, zero RAM overhead)"
+        log_success "Docker Footprint: FULL FLEET (or run './dev.sh start hybrid' for local dev)"
     elif [ "$profile_choice" = "3" ]; then
         enable_code_mode="true"
         enable_rag="false"
         obs_level="minimal"
         enable_dashboards="false"
+        deploy_tier="hybrid"
         echo -e "\n${BOLD}[3/4] Feature Configuration Summary:${RESET}"
         log_success "Execution Engines: Code Mode & Standard Tool Calling ENABLED"
         log_success "Observability: MINIMAL (Zero extra containers, <1 GB RAM)"
+        log_success "Docker Footprint: HYBRID (Storage in Docker, apps on host)"
     elif [ "$profile_choice" = "4" ]; then
         echo -e "\n${BOLD}[3/4] Custom Feature Selection:${RESET}"
         echo -ne "Enable Code Mode (Python Sandbox & AST Gate)? [Y/n]: "
@@ -258,6 +265,18 @@ cmd_setup() {
         else
             obs_level="minimal"
         fi
+
+        echo -e "Docker Deployment Footprint:"
+        echo -e "  1) Full Fleet (All containers in Docker: Control Plane, Workers, DBs)"
+        echo -e "  2) Hybrid (Databases in Docker; Control Plane & Python Worker on host for live reload)"
+        echo -e "  3) None / Bare Metal (100% Host processes; Zero Docker containers)"
+        echo -ne "Select deployment footprint [1-3] (Default: 1): "
+        read -r dep_in
+        case "$dep_in" in
+            2) deploy_tier="hybrid" ;;
+            3) deploy_tier="none" ;;
+            *) deploy_tier="full" ;;
+        esac
 
         echo -ne "Enable Developer GUI Dashboards (Redis Commander, Kafka UI)? [y/N]: "
         read -r dash_in; [[ "$dash_in" =~ ^[Yy] ]] && enable_dashboards="true" || enable_dashboards="false"
@@ -299,6 +318,7 @@ FEATURE_CODE_MODE=${enable_code_mode}
 FEATURE_RAG=${enable_rag}
 FEATURE_OBSERVABILITY=${obs_level}
 FEATURE_DASHBOARDS=${enable_dashboards}
+DEPLOYMENT_TIER=${deploy_tier}
 
 # Local LLM & Ollama Configuration
 USE_OLLAMA=${use_ollama}
@@ -340,13 +360,77 @@ ENV_EOF
 # Start / Up Command
 # -------------------------------------------------------------------------
 cmd_start() {
-    log_step "Starting Agent Platform Services..."
+    local target_mode="${1:-}"
+
+    if [ "$target_mode" = "none" ] || [ "$target_mode" = "baremetal" ]; then
+        echo -e "\n${BOLD}${CYAN}======================================================================${RESET}"
+        echo -e "${BOLD}${CYAN}     💻 Zero-Docker / Bare Metal Mode                               ${RESET}"
+        echo -e "${BOLD}${CYAN}======================================================================${RESET}"
+        log_info "No Docker containers started. Platform components run natively on host:"
+        echo ""
+        echo -e "  ${BOLD}1. Start Python Worker (Terminal 1):${RESET}"
+        echo -e "     ${CYAN}(cd python-worker && uv run uvicorn server:app --host 0.0.0.0 --port 8000)${RESET}"
+        echo ""
+        echo -e "  ${BOLD}2. Start Java Control Plane (Terminal 2):${RESET}"
+        echo -e "     ${CYAN}(cd control-plane && mvn spring-boot:run)${RESET}"
+        echo ""
+        echo -e "  ${BOLD}3. Local Ollama LLM (Terminal 3):${RESET}"
+        echo -e "     ${CYAN}ollama run llama3.2:1b${RESET} (accessible at http://localhost:11434)"
+        echo ""
+        log_success "Run the commands above in separate terminal windows."
+        return
+    fi
+
     if [ ! -f .env ]; then
         log_warn "No .env found. Running interactive setup first..."
         cmd_setup
         return
     fi
 
+    # Read DEPLOYMENT_TIER from .env if not specified as argument
+    if [ -z "$target_mode" ]; then
+        target_mode=$(grep "^DEPLOYMENT_TIER=" .env 2>/dev/null | cut -d'=' -f2 || echo "full")
+        target_mode="${target_mode:-full}"
+    fi
+
+    if [ "$target_mode" = "hybrid" ] || [ "$target_mode" = "infra" ]; then
+        log_step "Starting Hybrid Mode: Backing Storage in Docker, Application on Host..."
+        local infra_services="dynamodb-local redis"
+        if grep -q "FEATURE_RAG=true" .env 2>/dev/null; then
+            infra_services="$infra_services qdrant"
+        fi
+        if grep -E -q "FEATURE_OBSERVABILITY=(full|true)" .env 2>/dev/null; then
+            infra_services="$infra_services kafka clickhouse"
+        fi
+        if grep -q "FEATURE_DASHBOARDS=true" .env 2>/dev/null; then
+            infra_services="$infra_services redis-commander dynamodb-admin"
+        fi
+
+        log_info "Launching backing storage containers: $infra_services"
+        # shellcheck disable=SC2086
+        docker compose up -d $infra_services
+        log_success "Backing storage services are UP (Redis: 6379, DynamoDB: 8000)!"
+        echo ""
+        echo -e "${BOLD}${GREEN}======================================================================${RESET}"
+        echo -e "${BOLD}${GREEN}     🎉 Hybrid Backing Services Live!                               ${RESET}"
+        echo -e "${BOLD}${GREEN}======================================================================${RESET}"
+        echo -e "Run your application code locally with hot reload & breakpoint debugging:"
+        echo ""
+        echo -e "  ${BOLD}Terminal 1 (Python Worker):${RESET}"
+        echo -e "     ${CYAN}(cd python-worker && uv run uvicorn server:app --host 0.0.0.0 --port 8000 --reload)${RESET}"
+        echo ""
+        echo -e "  ${BOLD}Terminal 2 (Control Plane):${RESET}"
+        echo -e "     ${CYAN}(cd control-plane && mvn spring-boot:run)${RESET}"
+        echo ""
+        echo -e "  ${BOLD}Terminal 3 (Local Ollama):${RESET}"
+        echo -e "     ${CYAN}ollama run llama3.2:1b${RESET} (already active at http://localhost:11434)"
+        echo ""
+        echo -e "Quick Command to stop backing services: ${BOLD}./dev.sh stop${RESET}"
+        return
+    fi
+
+    # Full Docker Fleet Mode
+    log_step "Starting Full Agent Platform Container Fleet..."
     local services="dynamodb-local redis python-worker-1 python-worker-2 control-plane-1 control-plane-2"
     
     # Check if RAG is enabled
@@ -404,10 +488,11 @@ cmd_start() {
     echo -e "  ${CYAN}🔑 Default Logins:${RESET}         Admin: ${BOLD}admin / admin123${RESET} | Writer: ${BOLD}writer / write123${RESET}"
     echo ""
     echo -e "Quick Commands:"
-    echo -e "  ${BOLD}./dev.sh test${RESET}      - Run unified Python & Java test suite"
-    echo -e "  ${BOLD}./dev.sh status${RESET}    - Check health of all platform components"
-    echo -e "  ${BOLD}./dev.sh logs${RESET}      - Tail live container fleet logs"
-    echo -e "  ${BOLD}./dev.sh stop${RESET}      - Clean container shutdown"
+    echo -e "  ${BOLD}./dev.sh test${RESET}            - Run unified Python & Java test suite"
+    echo -e "  ${BOLD}./dev.sh status${RESET}          - Check health of all platform components"
+    echo -e "  ${BOLD}./dev.sh logs${RESET}            - Tail live container fleet logs"
+    echo -e "  ${BOLD}./dev.sh stop${RESET}            - Clean container shutdown"
+    echo -e "  ${BOLD}./dev.sh start hybrid${RESET}    - Run backing DBs in Docker, apps on host"
 }
 
 # -------------------------------------------------------------------------
@@ -565,7 +650,8 @@ case "${1:-}" in
         cmd_setup
         ;;
     start|up)
-        cmd_start
+        shift
+        cmd_start "$@"
         ;;
     stop|down)
         cmd_stop
@@ -591,15 +677,15 @@ case "${1:-}" in
         banner
         echo -e "Usage: ${BOLD}./dev.sh [command]${RESET}\n"
         echo -e "Commands:"
-        echo -e "  ${CYAN}setup${RESET}           Run interactive setup wizard with feature questionnaire (Default)"
-        echo -e "  ${CYAN}doctor${RESET}          Diagnose dependencies, port conflicts, and Ollama probe"
-        echo -e "  ${CYAN}start | up${RESET}      Launch tailored Docker fleet and seed sample agents"
-        echo -e "  ${CYAN}stop | down${RESET}     Stop all running platform containers"
-        echo -e "  ${CYAN}restart${RESET}         Restart control-plane and worker containers"
-        echo -e "  ${CYAN}status${RESET}          Check live health of all platform components"
-        echo -e "  ${CYAN}test [target]${RESET}   Run tests: 'all' (default), 'python', 'java', 'e2e'"
-        echo -e "  ${CYAN}seed${RESET}            Pre-seed sample agents into running control-plane"
-        echo -e "  ${CYAN}logs [service]${RESET}  Tail live logs from Docker fleet"
+        echo -e "  ${CYAN}setup${RESET}                    Run interactive setup wizard with feature questionnaire (Default)"
+        echo -e "  ${CYAN}doctor${RESET}                   Diagnose dependencies, port conflicts, and Ollama probe"
+        echo -e "  ${CYAN}start [full|hybrid|none]${RESET} Launch platform (full container fleet, hybrid, or bare metal)"
+        echo -e "  ${CYAN}stop | down${RESET}              Stop all running platform containers"
+        echo -e "  ${CYAN}restart${RESET}                  Restart control-plane and worker containers"
+        echo -e "  ${CYAN}status${RESET}                   Check live health of all platform components"
+        echo -e "  ${CYAN}test [target]${RESET}            Run tests: 'all' (default), 'python', 'java', 'e2e'"
+        echo -e "  ${CYAN}seed${RESET}                     Pre-seed sample agents into running control-plane"
+        echo -e "  ${CYAN}logs [service]${RESET}           Tail live logs from Docker fleet"
         echo ""
         ;;
     *)
