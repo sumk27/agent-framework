@@ -14,7 +14,7 @@ from agent_worker.mcp_client import MCPClient, AuthChallengeException
 from agent_worker.hooks import WorkerHookMiddleware, HookAction
 from agent_worker.langgraph_runner import execute_graph_spec, GraphRunResult
 from agent_worker.code_mode_validator import CodeModeValidator
-from agent_worker.mcp_bridge import MCPBridge, CodeModeRunner, ApprovalInterruption
+from agent_worker.mcp_bridge import MCPBridge, CodeModeRunner, ApprovalInterruption, MemoryNamespace, RunContext
 
 
 app = FastAPI(
@@ -91,6 +91,8 @@ class CodeModeExecuteRequest(BaseModel):
     approval_required_tools: List[str] = Field(default_factory=list)
     prior_journal: Optional[List[Dict[str, Any]]] = None
     session_state: Optional[Dict[str, Any]] = None
+    memory_context: Optional[Dict[str, Any]] = None
+    interval_context: Optional[Dict[str, Any]] = None
     timeout_seconds: int = 30
 
 
@@ -313,11 +315,32 @@ async def execute_code_mode(req: CodeModeExecuteRequest):
         prior_journal=req.prior_journal,
     )
 
-    # 4. Execute Code
+    # 4. Initialize Memory & RunContext
+    memory_ns = None
+    if req.memory_context:
+        priv = req.memory_context.get("private", {})
+        shared = req.memory_context.get("shared", {})
+        ro_keys = set(req.memory_context.get("read_only_keys", []))
+        memory_ns = MemoryNamespace(private=priv, shared=shared, read_only_keys=ro_keys)
+    else:
+        memory_ns = MemoryNamespace()
+
+    run_ctx = None
+    if req.interval_context:
+        run_ctx = RunContext(
+            interval_start=req.interval_context.get("start"),
+            interval_end=req.interval_context.get("end"),
+        )
+    else:
+        run_ctx = RunContext()
+
+    # 5. Execute Code
     res = CodeModeRunner.execute(
         code=req.code,
         bridge=bridge,
         session_state=req.session_state,
+        memory=memory_ns,
+        context=run_ctx,
         timeout_seconds=req.timeout_seconds,
     )
     res["validation"] = val

@@ -1,0 +1,41 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: sre-incident-lead
+  version: "1.0.0"
+  description: "Autonomous SRE Incident Lead responsible for triage, cluster health checks, and publishing incident boards."
+
+rbac:
+  ownerGroup: sre-team
+  allowedGroups: ["sre-team"]
+
+# Group-Scoped Memory Blackboard Configuration
+memory:
+  enabled: true
+  sharedKey: sre-team/infra-incidents      # Format: <group>/<topic>
+  ownerGroup: sre-team                    # Owning department with full write permissions
+  allowedGroups: ["customer-support"]     # Whitelisted outside groups for cross-group reading
+  writeAccess: owner_only                 # Outside groups are strictly prohibited from mutating
+  publicFields:                           # Automatic field-level data stripping for readers
+    - incident_id
+    - status
+    - severity
+    - summary
+    - impact_scope
+  storage:
+    durable: true                         # Snapshots persisted to history logs
+    ttlSeconds: 86400                     # 24 hour retention
+    saveHistory: true
+    maxSnapshots: 50
+
+executionMode: code_mode
+
+modelClasses:
+  default:
+    provider: openai
+    modelName: gpt-4o-mini
+    temperature: 0.1
+
+steps:
+  - id: triage_cluster
+    modelClass: default

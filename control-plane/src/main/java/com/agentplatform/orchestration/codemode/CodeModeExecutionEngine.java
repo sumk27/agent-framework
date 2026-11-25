@@ -4,6 +4,10 @@ import com.agentplatform.llm.LLMProviderService;
 import com.agentplatform.llm.LLMRequest;
 import com.agentplatform.llm.LLMResponse;
 import com.agentplatform.mcp.sdk.McpSdkGenerator;
+import com.agentplatform.memory.AgentMemoryStore;
+import com.agentplatform.memory.InMemoryAgentMemoryStore;
+import com.agentplatform.memory.MemoryRBACService;
+import com.agentplatform.memory.MemoryRecord;
 import com.agentplatform.orchestration.activity.RemoteWorkerClient;
 import com.agentplatform.orchestration.activity.RemoteWorkerClient.CodeModeExecuteResponse;
 import com.agentplatform.orchestration.activity.RemoteWorkerClient.CodeModeValidateResponse;
@@ -13,15 +17,18 @@ import com.agentplatform.orchestration.hooks.PostToolOutcome;
 import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.spec.model.HooksConfig;
 import com.agentplatform.spec.model.MCPDef;
+import com.agentplatform.spec.model.MemoryClaimDef;
 import com.agentplatform.spec.model.ModelClassDef;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -41,6 +48,8 @@ public class CodeModeExecutionEngine {
     private final HookExecutionEngine hookEngine;
     private final ToolOutputVirtualizer outputVirtualizer;
     private final LLMProviderService llmService;
+    private final AgentMemoryStore memoryStore;
+    private final MemoryRBACService memoryRBAC;
 
     public record CodeModeRunResult(
         boolean success,
@@ -74,12 +83,26 @@ public class CodeModeExecutionEngine {
         @Nullable HookExecutionEngine hookEngine,
         @Nullable ToolOutputVirtualizer outputVirtualizer
     ) {
+        this(workerClient, workerUrl, llmService, hookEngine, outputVirtualizer, null, null);
+    }
+
+    public CodeModeExecutionEngine(
+        RemoteWorkerClient workerClient,
+        String workerUrl,
+        LLMProviderService llmService,
+        @Nullable HookExecutionEngine hookEngine,
+        @Nullable ToolOutputVirtualizer outputVirtualizer,
+        @Nullable AgentMemoryStore memoryStore,
+        @Nullable MemoryRBACService memoryRBAC
+    ) {
         this.workerClient = workerClient;
         this.workerUrl = workerUrl.replaceAll("/+$", "");
         this.llmService = llmService;
         this.sdkGenerator = new McpSdkGenerator();
         this.hookEngine = hookEngine != null ? hookEngine : new HookExecutionEngine();
         this.outputVirtualizer = outputVirtualizer != null ? outputVirtualizer : new ToolOutputVirtualizer();
+        this.memoryStore = memoryStore != null ? memoryStore : new InMemoryAgentMemoryStore();
+        this.memoryRBAC = memoryRBAC != null ? memoryRBAC : new MemoryRBACService();
     }
 
     /**
@@ -145,6 +168,44 @@ public class CodeModeExecutionEngine {
 
         auditLogs.add("Initiating Code-Mode execution for agent '" + agentName + "' with " + mcpServers.size() + " MCP services bound");
 
+        // Mount Private & Shared Memory Context
+        String tenantId = "default-tenant";
+        Map<String, Object> memoryContext = null;
+        String privPhysKey = null;
+        if (spec.memory() != null && spec.memory().enabled()) {
+            privPhysKey = memoryRBAC.resolvePhysicalKey(tenantId, agentName, "private");
+            Map<String, Object> privState = memoryStore.get(tenantId, privPhysKey)
+                .map(MemoryRecord::state)
+                .orElse(Map.of());
+
+            Map<String, Object> sharedMemories = new HashMap<>();
+            List<String> readOnlyKeys = new ArrayList<>();
+            for (MemoryClaimDef claim : spec.memory().claims()) {
+                // Pre-flight RBAC validation: throws MemoryAccessDeniedException if unauthorized
+                memoryRBAC.validateAgentAccess(spec, claim.key(), MemoryRBACService.MemoryAction.READ, null);
+                String sharedPhysKey = memoryRBAC.resolvePhysicalKey(tenantId, agentName, claim.key());
+                Map<String, Object> sharedState = memoryStore.get(tenantId, sharedPhysKey)
+                    .map(MemoryRecord::state)
+                    .orElse(Map.of());
+                sharedMemories.put(claim.key(), sharedState);
+                if (claim.isReadOnly()) {
+                    readOnlyKeys.add(claim.key());
+                }
+            }
+
+            memoryContext = new HashMap<>();
+            memoryContext.put("private", privState);
+            memoryContext.put("shared", sharedMemories);
+            memoryContext.put("read_only_keys", readOnlyKeys);
+            auditLogs.add("Mounted memory context: 1 private namespace, " + sharedMemories.size() + " claimed shared blackboards");
+        }
+
+        Instant now = Instant.now();
+        Map<String, Object> intervalContext = Map.of(
+            "start", now.minusSeconds(3600).toString(),
+            "end", now.toString()
+        );
+
         while (attempts < maxAttempts) {
             attempts++;
             if (currentCode == null) {
@@ -195,17 +256,34 @@ public class CodeModeExecutionEngine {
             auditLogs.add(String.format("Attempt %d passed pre-flight compilation cleanly", attempts));
 
             // 2. Sandboxed Runtime Execution
-            CodeModeExecuteResponse execResp = workerClient.executeCodeMode(
-                workerUrl,
-                currentCode,
-                mcpServers,
-                userId,
-                userToken,
-                approvalRequiredTools,
-                currentJournal,
-                null,
-                30
-            );
+            CodeModeExecuteResponse execResp;
+            if (spec.memory() != null && spec.memory().enabled()) {
+                execResp = workerClient.executeCodeMode(
+                    workerUrl,
+                    currentCode,
+                    mcpServers,
+                    userId,
+                    userToken,
+                    approvalRequiredTools,
+                    currentJournal,
+                    null,
+                    30,
+                    memoryContext,
+                    intervalContext
+                );
+            } else {
+                execResp = workerClient.executeCodeMode(
+                    workerUrl,
+                    currentCode,
+                    mcpServers,
+                    userId,
+                    userToken,
+                    approvalRequiredTools,
+                    currentJournal,
+                    null,
+                    30
+                );
+            }
 
             if (execResp == null) {
                 auditLogs.add(String.format("Attempt %d failed: Python worker returned null response", attempts));
@@ -236,6 +314,38 @@ public class CodeModeExecutionEngine {
             if (execResp.success()) {
                 auditLogs.add(String.format("Attempt %d executed successfully in %dms with %d tool calls",
                     attempts, execResp.durationMs(), currentJournal.size()));
+
+                // Commit Memory Updates
+                if (spec.memory() != null && spec.memory().enabled() && execResp.memoryState() != null && privPhysKey != null) {
+                    long ttl = spec.memory().storage().ttlSeconds();
+                    boolean saveHistory = spec.memory().storage().saveHistory();
+                    int maxSnapshots = spec.memory().storage().maxSnapshots();
+
+                    if (execResp.memoryState().get("private") instanceof Map<?, ?> privUpdate) {
+                        Map<String, Object> cleanPriv = new HashMap<>();
+                        privUpdate.forEach((k, v) -> cleanPriv.put(String.valueOf(k), v));
+                        memoryStore.set(tenantId, privPhysKey, cleanPriv, ttl, runId);
+                        if (saveHistory) {
+                            memoryStore.appendSnapshot(tenantId, privPhysKey, runId, cleanPriv, maxSnapshots);
+                        }
+                    }
+
+                    if (execResp.memoryState().get("shared") instanceof Map<?, ?> sharedUpdate) {
+                        for (Map.Entry<?, ?> entry : sharedUpdate.entrySet()) {
+                            String claimKey = String.valueOf(entry.getKey());
+                            if (entry.getValue() instanceof Map<?, ?> updatedMap) {
+                                memoryRBAC.validateAgentAccess(spec, claimKey, MemoryRBACService.MemoryAction.WRITE, null);
+                                Map<String, Object> cleanShared = new HashMap<>();
+                                updatedMap.forEach((k, v) -> cleanShared.put(String.valueOf(k), v));
+                                String sharedPhysKey = memoryRBAC.resolvePhysicalKey(tenantId, agentName, claimKey);
+                                memoryStore.set(tenantId, sharedPhysKey, cleanShared, ttl, runId);
+                                if (saveHistory) {
+                                    memoryStore.appendSnapshot(tenantId, sharedPhysKey, runId, cleanShared, maxSnapshots);
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Post-Tool Secret Redaction & Virtualization
                 HooksConfig hooks = spec.hooks() != null ? spec.hooks() : HooksConfig.empty();

@@ -5,6 +5,7 @@ import {
   TenantGitRepoConfig,
   GitOpsWebhookResult,
   GitSyncReport,
+  PromotionRequest,
 } from '../api/types';
 import { useToast } from '../components/Toast';
 
@@ -51,6 +52,8 @@ export function useGitOpsPipeline(agentName: string) {
   const { toast } = useToast();
   const [deployments, setDeployments] = useState<DeploymentsResponse | null>(null);
   const [tenantRepos, setTenantRepos] = useState<TenantGitRepoConfig[]>(DEFAULT_REPOS);
+  const [branches, setBranches] = useState<string[]>(['main', 'dev']);
+  const [pendingPromotions, setPendingPromotions] = useState<PromotionRequest[]>([]);
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [gitSyncing, setGitSyncing] = useState(false);
@@ -70,6 +73,26 @@ export function useGitOpsPipeline(agentName: string) {
     }
   }, [agentName]);
 
+  const fetchBranches = useCallback(async () => {
+    try {
+      const list = await ApiClient.listBranches(agentName);
+      if (list && list.length > 0) {
+        setBranches(list);
+      }
+    } catch {
+      // defaults preserved
+    }
+  }, [agentName]);
+
+  const fetchPromotions = useCallback(async () => {
+    try {
+      const list = await ApiClient.listPromotions(agentName, 'PENDING_APPROVAL');
+      setPendingPromotions(list);
+    } catch {
+      setPendingPromotions([]);
+    }
+  }, [agentName]);
+
   const fetchTenantRepos = useCallback(async () => {
     try {
       const repos = await ApiClient.listTenantRepos();
@@ -84,7 +107,9 @@ export function useGitOpsPipeline(agentName: string) {
   useEffect(() => {
     fetchDeployments();
     fetchTenantRepos();
-  }, [fetchDeployments, fetchTenantRepos]);
+    fetchBranches();
+    fetchPromotions();
+  }, [fetchDeployments, fetchTenantRepos, fetchBranches, fetchPromotions]);
 
   const syncFromGit = useCallback(
     async (branch: string, env: string) => {
@@ -98,6 +123,7 @@ export function useGitOpsPipeline(agentName: string) {
           description: `Synced ${report.agentsLoaded} agents from branch '${report.branch}' into in-memory/Redis caches.`,
         });
         await fetchDeployments();
+        await fetchBranches();
         return report;
       } catch (err) {
         toast({
@@ -110,7 +136,7 @@ export function useGitOpsPipeline(agentName: string) {
         setGitSyncing(false);
       }
     },
-    [toast, fetchDeployments]
+    [toast, fetchDeployments, fetchBranches]
   );
 
   const promoteToProd = useCallback(
@@ -118,12 +144,21 @@ export function useGitOpsPipeline(agentName: string) {
       setActionLoading(true);
       try {
         const res = await ApiClient.promoteToProd(agentName, branch);
-        toast({
-          type: 'success',
-          title: 'Promoted to Production',
-          description: `Version ${res.version} is now active prodHead. First-to-prod lock acquired.`,
-        });
-        await fetchDeployments();
+        if (res.status === 'PENDING_APPROVAL') {
+          toast({
+            type: 'info',
+            title: 'Promotion Request Created (Four-Eyes Gate)',
+            description: res.message || 'Promotion awaiting sign-off from Code Owner or Platform Admin.',
+          });
+          await fetchPromotions();
+        } else {
+          toast({
+            type: 'success',
+            title: 'Promoted to Production',
+            description: `Version ${res.version} is now active prodHead. First-to-prod lock acquired.`,
+          });
+          await fetchDeployments();
+        }
         return res;
       } catch (err) {
         toast({
@@ -136,7 +171,60 @@ export function useGitOpsPipeline(agentName: string) {
         setActionLoading(false);
       }
     },
-    [agentName, toast, fetchDeployments]
+    [agentName, toast, fetchDeployments, fetchPromotions]
+  );
+
+  const approvePromotion = useCallback(
+    async (requestId: string, comment?: string) => {
+      setActionLoading(true);
+      try {
+        const res = await ApiClient.approvePromotion(agentName, requestId, comment);
+        toast({
+          type: 'success',
+          title: 'Promotion Approved & Deployed',
+          description: `Version ${res.version} is now active in production. First-to-prod lock acquired.`,
+        });
+        await fetchDeployments();
+        await fetchPromotions();
+        return res;
+      } catch (err) {
+        toast({
+          type: 'error',
+          title: 'Approval Rejected by Hard Gate',
+          description: err instanceof Error ? err.message : String(err),
+        });
+        throw err;
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [agentName, toast, fetchDeployments, fetchPromotions]
+  );
+
+  const rejectPromotion = useCallback(
+    async (requestId: string, reason?: string) => {
+      setActionLoading(true);
+      try {
+        const res = await ApiClient.rejectPromotion(agentName, requestId, reason);
+        toast({
+          type: 'info',
+          title: 'Promotion Request Rejected',
+          description: `Request ${requestId} has been rejected.`,
+        });
+        await fetchPromotions();
+        return res;
+      } catch (err) {
+        toast({
+          type: 'error',
+          title: 'Rejection Failed',
+          description: err instanceof Error ? err.message : String(err),
+        });
+        throw err;
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [agentName, toast, fetchPromotions]
   );
 
   const rebaseDev = useCallback(
@@ -277,6 +365,8 @@ export function useGitOpsPipeline(agentName: string) {
   return {
     deployments,
     tenantRepos,
+    branches,
+    pendingPromotions,
     loading,
     actionLoading,
     gitSyncing,
@@ -286,9 +376,13 @@ export function useGitOpsPipeline(agentName: string) {
     refresh: () => {
       fetchDeployments();
       fetchTenantRepos();
+      fetchBranches();
+      fetchPromotions();
     },
     syncFromGit,
     promoteToProd,
+    approvePromotion,
+    rejectPromotion,
     rebaseDev,
     setCanaryTraffic,
     rollbackAgent,

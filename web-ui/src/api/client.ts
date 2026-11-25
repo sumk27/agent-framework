@@ -9,6 +9,7 @@ import {
   DeploymentsResponse,
   TenantGitRepoConfig,
   GitOpsWebhookResult,
+  PromotionRequest,
   PromoteResponse,
   RebaseResponse,
   ExecuteToolRequest,
@@ -253,11 +254,68 @@ export class ApiClient {
   static async promoteToProd(agentName: string, branch: string): Promise<PromoteResponse> {
     const res = await fetch(`${BASE_URL}/v1/agents/${agentName}/promote?branch=${encodeURIComponent(branch)}`, {
       method: 'POST',
+      headers: ApiClient.getAuthHeaders(),
     });
-    if (!res.ok) {
+    if (!res.ok && res.status !== 202) {
       const err = await res.json().catch(() => ({ message: res.statusText }));
       const msg = err.message || (err.error ? `${err.error}: ${JSON.stringify(err.report || '')}` : 'Promotion failed');
       throw new Error(msg);
+    }
+    return res.json();
+  }
+
+  static async listBranches(agentName: string): Promise<string[]> {
+    try {
+      const res = await fetch(`${BASE_URL}/v1/agents/${encodeURIComponent(agentName)}/branches`);
+      if (!res.ok) return ['main', 'dev'];
+      const data = await res.json();
+      return Array.isArray(data) ? data : ['main', 'dev'];
+    } catch {
+      return ['main', 'dev'];
+    }
+  }
+
+  static async listPromotions(agentName: string, status?: string): Promise<PromotionRequest[]> {
+    try {
+      const url = status
+        ? `${BASE_URL}/v1/agents/${encodeURIComponent(agentName)}/promotions?status=${encodeURIComponent(status)}`
+        : `${BASE_URL}/v1/agents/${encodeURIComponent(agentName)}/promotions`;
+      const res = await fetch(url, { headers: ApiClient.getAuthHeaders() });
+      if (!res.ok) return [];
+      return res.json();
+    } catch {
+      return [];
+    }
+  }
+
+  static async approvePromotion(agentName: string, requestId: string, comment?: string): Promise<PromoteResponse> {
+    const res = await fetch(`${BASE_URL}/v1/agents/${encodeURIComponent(agentName)}/promotions/${encodeURIComponent(requestId)}/approve`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...ApiClient.getAuthHeaders(),
+      },
+      body: JSON.stringify({ comment }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: res.statusText }));
+      throw new Error(err.message || 'Promotion approval failed');
+    }
+    return res.json();
+  }
+
+  static async rejectPromotion(agentName: string, requestId: string, reason?: string): Promise<PromotionRequest> {
+    const res = await fetch(`${BASE_URL}/v1/agents/${encodeURIComponent(agentName)}/promotions/${encodeURIComponent(requestId)}/reject`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...ApiClient.getAuthHeaders(),
+      },
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: res.statusText }));
+      throw new Error(err.message || 'Promotion rejection failed');
     }
     return res.json();
   }

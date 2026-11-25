@@ -7,8 +7,7 @@ import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.spec.parser.SpecParser;
 import org.jspecify.annotations.Nullable;
 import java.time.Instant;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.slf4j.Logger;
@@ -177,6 +176,25 @@ public class GitOpsSyncService {
         Map<String, AgentSpec> branches = devBranches.get(agentName);
         if (branches == null) return Optional.empty();
         return Optional.ofNullable(branches.get(branchName));
+    }
+
+    /**
+     * Lists all active development / feature branches for an agent across the cluster.
+     */
+    public Set<String> listDevBranches(String agentName) {
+        Set<String> result = new TreeSet<>();
+        Map<String, AgentSpec> inMem = devBranches.get(agentName);
+        if (inMem != null) {
+            result.addAll(inMem.keySet());
+        }
+        if (configStore != null) {
+            String prefix = "dev_branch:" + agentName + ":";
+            Map<String, String> stored = configStore.getPrefix(prefix);
+            for (String key : stored.keySet()) {
+                result.add(key.substring(prefix.length()));
+            }
+        }
+        return result;
     }
 
     /**

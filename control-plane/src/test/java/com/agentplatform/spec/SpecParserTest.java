@@ -323,6 +323,55 @@ class SpecParserTest {
     }
 
     @Test
+    void shouldParseMemoryConfigurationYaml() throws Exception {
+        String yaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: memory-enabled-agent
+              version: "1.0.0"
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            memory:
+              enabled: true
+              sharedKey: team-blackboard
+              ownerGroup: sre-leads
+              allowedGroups: ["sre-leads", "incident-responders"]
+              writeAccess: allowed_groups
+              claims:
+                - key: infra-alerts
+                  accessMode: READ_ONLY
+                - key: team-blackboard
+                  accessMode: READ_WRITE
+              storage:
+                durable: true
+                ttlSeconds: 86400
+                saveHistory: true
+                maxSnapshots: 100
+              publicFields: ["status", "summary"]
+            steps:
+              - id: step-1
+                modelClass: default
+            """;
+
+        AgentSpec spec = SpecParser.parseYaml(yaml);
+        assertThat(spec.memory()).isNotNull();
+        assertThat(spec.memory().enabled()).isTrue();
+        assertThat(spec.memory().sharedKey()).isEqualTo("team-blackboard");
+        assertThat(spec.memory().ownerGroup()).isEqualTo("sre-leads");
+        assertThat(spec.memory().allowedGroups()).containsExactly("sre-leads", "incident-responders");
+        assertThat(spec.memory().writeAccess()).isEqualTo("allowed_groups");
+        assertThat(spec.memory().claims()).hasSize(2);
+        assertThat(spec.memory().claims().get(0).key()).isEqualTo("infra-alerts");
+        assertThat(spec.memory().claims().get(0).isReadOnly()).isTrue();
+        assertThat(spec.memory().storage().durable()).isTrue();
+        assertThat(spec.memory().storage().ttlSeconds()).isEqualTo(86400L);
+        assertThat(spec.memory().publicFields()).containsExactly("status", "summary");
+    }
+
+    @Test
     void shouldDefaultExecutionModeToToolCalling() throws Exception {
         String yaml = """
             apiVersion: agentplatform.io/v1alpha1

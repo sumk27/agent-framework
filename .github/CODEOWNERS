@@ -1,0 +1,27 @@
+# =========================================================================
+# Enterprise AI Agent Platform: Monorepo Team CODEOWNERS Policy
+# =========================================================================
+# Rules:
+# 1. Any change to a team's agent specifications requires approval from that team's leads.
+# 2. Cross-team PRs cannot be merged without explicit sign-off from the target folder's Code Owner.
+# 3. Core platform infrastructure requires platform engineering / architectural approval.
+# =========================================================================
+
+# Global Fallback (Platform Engineering Leads)
+*                               @platform-admins
+
+# Core Infrastructure & Control Plane
+/control-plane/                 @core-platform-team
+/python-worker/                 @core-worker-team
+/docker/                        @platform-infra-leads
+docker-compose.yml              @platform-infra-leads
+
+# Team-Partitioned Agent Directories
+/agents/sre/                    @sre-team-leads @sre-core
+/agents/finance/                @finance-leads @cfo-team
+/agents/security/               @sec-ops-leads @ciso-team
+/agents/customer-support/       @support-leads
+
+# Shared Catalog & Reusable Tools
+/catalog/tools/                 @security-leads @core-platform-team
+/catalog/models/                @core-platform-team

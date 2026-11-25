@@ -67,6 +67,18 @@ public class McpSdkGenerator {
             }
         }
 
+        if (spec.memory() != null && spec.memory().enabled()) {
+            sb.append("# --- Memory Context ---\n");
+            sb.append("# memory.private: dict                 # Private agent memory across runs\n");
+            sb.append("# memory.shared[key]: dict             # Mounted shared memory blackboards (RBAC validated)\n");
+            if (!spec.memory().claims().isEmpty()) {
+                sb.append("# Claimed shared keys: ");
+                sb.append(spec.memory().claims().stream().map(c -> c.key() + (c.isReadOnly() ? " (READ_ONLY)" : " (READ_WRITE)")).toList());
+                sb.append("\n");
+            }
+            sb.append("# context.interval.start / .end        # Airflow-style execution time interval\n\n");
+        }
+
         sb.append("# --- Built-in Helpers ---\n");
         sb.append("# mcp.search(query: str) -> list[dict]  # Discovers catalog tools\n");
         sb.append("# session: dict                         # Persists state across conversational turns\n");

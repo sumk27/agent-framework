@@ -9,8 +9,13 @@ import {
   Sparkles,
   Lock,
   RotateCcw,
+  UserCheck,
+  Clock,
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
-import { DeploymentsResponse, GitSyncReport } from '../../api/types';
+import { DeploymentsResponse, GitSyncReport, PromotionRequest } from '../../api/types';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -20,8 +25,12 @@ interface PipelineTabProps {
   gitSyncReport: GitSyncReport | null;
   gitSyncing: boolean;
   actionLoading: boolean;
+  branches?: string[];
+  pendingPromotions?: PromotionRequest[];
   onSyncFromGit: (branch: string, env: string) => Promise<unknown>;
   onPromote: (branch: string) => Promise<unknown>;
+  onApprovePromotion?: (requestId: string, comment?: string) => Promise<unknown>;
+  onRejectPromotion?: (requestId: string, reason?: string) => Promise<unknown>;
   onRebase: (branch: string) => Promise<unknown>;
   onCanaryCommit: (weight: number) => Promise<void>;
   onRollback: (version: string) => Promise<unknown>;
@@ -32,8 +41,12 @@ export const PipelineTab: React.FC<PipelineTabProps> = ({
   gitSyncReport,
   gitSyncing,
   actionLoading,
+  branches = ['main', 'dev'],
+  pendingPromotions = [],
   onSyncFromGit,
   onPromote,
+  onApprovePromotion,
+  onRejectPromotion,
   onRebase,
   onCanaryCommit,
   onRollback,
@@ -42,6 +55,8 @@ export const PipelineTab: React.FC<PipelineTabProps> = ({
   const [syncBranch, setSyncBranch] = useState<'main' | 'dev'>('main');
   const [canaryPercentage, setCanaryPercentage] = useState(10);
   const [rollbackTargetVersion, setRollbackTargetVersion] = useState('');
+  const [expandedDiffId, setExpandedDiffId] = useState<string | null>(null);
+  const [checkerComment, setCheckerComment] = useState('');
 
   return (
     <div className="space-y-6">
@@ -160,6 +175,135 @@ export const PipelineTab: React.FC<PipelineTabProps> = ({
         </div>
       </Card>
 
+      {/* Maker-Checker Sign-off Queue */}
+      {pendingPromotions.length > 0 && (
+        <Card className="p-5 border-amber-500/30 bg-amber-950/10 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-amber-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                Maker-Checker Sign-Off Queue ({pendingPromotions.length} Pending)
+              </h3>
+            </div>
+            <Badge variant="warning" size="xs">
+              Four-Eyes Gate Active
+            </Badge>
+          </div>
+
+          <p className="text-xs text-slate-300">
+            Promotion to Production requested. Sign-off requires independent review by a Code Owner or Platform Admin (Maker cannot self-approve).
+          </p>
+
+          <div className="space-y-3">
+            {pendingPromotions.map((p) => {
+              const isDiffOpen = expandedDiffId === p.id;
+              return (
+                <div
+                  key={p.id}
+                  className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 font-mono text-xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-amber-400 font-bold">{p.id}</span>
+                      <span className="text-slate-400">&bull;</span>
+                      <span className="text-white">
+                        Branch: <strong className="text-emerald-400">{p.candidateBranch}</strong> (v{p.candidateVersion})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-slate-400 text-[11px]">
+                      <Clock className="w-3 h-3 text-slate-500" />
+                      <span>{new Date(p.requestedAt).toLocaleTimeString()}</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-slate-400 text-[11px]">
+                    <div>
+                      <span className="text-slate-500">Maker: </span>
+                      <span className="text-slate-200">{p.makerId}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Maker Groups: </span>
+                      <span className="text-slate-200">{p.makerGroups?.join(', ') || 'none'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Required Sign-off: </span>
+                      <span className="text-amber-400 font-medium">Code Owner or Admin</span>
+                    </div>
+                  </div>
+
+                  {p.specDiff && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedDiffId(isDiffOpen ? null : p.id)}
+                        className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition"
+                      >
+                        {isDiffOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        {isDiffOpen ? 'Hide Spec Diff' : 'View Proposed Spec Diff'}
+                      </button>
+
+                      {isDiffOpen && (
+                        <div className="mt-2 bg-slate-900/90 p-3 rounded-lg border border-slate-800 max-h-48 overflow-y-auto text-[11px] leading-relaxed">
+                          {p.specDiff.split('\n').map((line, idx) => (
+                            <div
+                              key={idx}
+                              className={
+                                line.startsWith('+')
+                                  ? 'text-emerald-400 bg-emerald-950/30 px-1 rounded'
+                                  : line.startsWith('-')
+                                  ? 'text-rose-400 bg-rose-950/30 px-1 rounded'
+                                  : 'text-slate-400'
+                              }
+                            >
+                              {line}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {onApprovePromotion && (
+                    <div className="flex flex-col sm:flex-row items-center gap-2 pt-2 border-t border-slate-800/80">
+                      <input
+                        type="text"
+                        placeholder="Optional approval/rejection note..."
+                        value={checkerComment}
+                        onChange={(e) => setCheckerComment(e.target.value)}
+                        className="flex-1 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg text-white text-xs focus:outline-none focus:border-slate-700"
+                      />
+                      <div className="flex items-center gap-2 w-full sm:w-auto">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={actionLoading}
+                          icon={<CheckCircle2 className="w-3.5 h-3.5" />}
+                          onClick={() => onApprovePromotion(p.id, checkerComment)}
+                          className="flex-1 sm:flex-none"
+                        >
+                          Approve Sign-Off
+                        </Button>
+                        {onRejectPromotion && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={actionLoading}
+                            onClick={() => onRejectPromotion(p.id, checkerComment || 'Rejected by reviewer')}
+                            className="flex-1 sm:flex-none text-rose-400 hover:text-rose-300"
+                          >
+                            Reject
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
       {/* Grid: Dev vs Prod Boards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Dev Environment Board */}
@@ -170,23 +314,32 @@ export const PipelineTab: React.FC<PipelineTabProps> = ({
               <h3 className="font-bold text-white text-base">Development Workspace (Dev)</h3>
             </div>
             <Badge variant="info" size="xs">
-              Unpinned
+              Retool Branch Isolation
             </Badge>
           </div>
 
           <p className="text-xs text-slate-400 leading-relaxed">
-            Engineers develop tools concurrently. Candidate specs are promoted to Prod after passing verification gates.
+            Engineers develop tools concurrently in isolated feature branches. Candidate specs are promoted to Prod after passing verification gates.
           </p>
 
           <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 font-mono text-xs">
             <div className="flex items-center justify-between">
               <span className="text-slate-500">Candidate Branch:</span>
-              <input
-                type="text"
-                value={branch}
-                onChange={(e) => setBranch(e.target.value)}
-                className="bg-slate-900 border border-slate-800 px-2 py-1 rounded-lg text-white text-xs w-24 text-right focus:outline-none"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  list="candidate-branches-list"
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                  className="bg-slate-900 border border-slate-800 px-2 py-1 rounded-lg text-white text-xs w-36 text-right focus:outline-none"
+                  placeholder="e.g. dev/feature-a"
+                />
+                <datalist id="candidate-branches-list">
+                  {branches.map((b) => (
+                    <option key={b} value={b} />
+                  ))}
+                </datalist>
+              </div>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-slate-500">Verification Gate:</span>

@@ -16,6 +16,8 @@ export const GitOpsView: React.FC<GitOpsViewProps> = ({ agentName }) => {
   const {
     deployments,
     tenantRepos,
+    branches,
+    pendingPromotions,
     loading,
     actionLoading,
     gitSyncing,
@@ -25,6 +27,8 @@ export const GitOpsView: React.FC<GitOpsViewProps> = ({ agentName }) => {
     refresh,
     syncFromGit,
     promoteToProd,
+    approvePromotion,
+    rejectPromotion,
     rebaseDev,
     setCanaryTraffic,
     rollbackAgent,
@@ -89,8 +93,12 @@ export const GitOpsView: React.FC<GitOpsViewProps> = ({ agentName }) => {
           gitSyncReport={gitSyncReport}
           gitSyncing={gitSyncing}
           actionLoading={actionLoading}
+          branches={branches}
+          pendingPromotions={pendingPromotions}
           onSyncFromGit={syncFromGit}
           onPromote={promoteToProd}
+          onApprovePromotion={approvePromotion}
+          onRejectPromotion={rejectPromotion}
           onRebase={rebaseDev}
           onCanaryCommit={setCanaryTraffic}
           onRollback={rollbackAgent}

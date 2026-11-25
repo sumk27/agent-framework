@@ -268,14 +268,29 @@ public class Application {
     }
 
     @Bean
+    public com.agentplatform.memory.AgentMemoryStore agentMemoryStore(RedisClientProvider redisProvider) {
+        if (redisProvider.isConnected()) {
+            return new com.agentplatform.memory.RedisAgentMemoryStore(redisProvider.connection());
+        }
+        return new com.agentplatform.memory.InMemoryAgentMemoryStore();
+    }
+
+    @Bean
+    public com.agentplatform.memory.MemoryRBACService memoryRBACService() {
+        return new com.agentplatform.memory.MemoryRBACService();
+    }
+
+    @Bean
     public com.agentplatform.orchestration.codemode.CodeModeExecutionEngine codeModeExecutionEngine(
             com.agentplatform.orchestration.activity.RemoteWorkerClient workerClient,
             @Value("${agentplatform.worker.endpoints:http://localhost:8000}") String workerEndpoints,
             com.agentplatform.llm.LLMProviderService llmService,
-            com.agentplatform.orchestration.hooks.HookExecutionEngine hookEngine) {
+            com.agentplatform.orchestration.hooks.HookExecutionEngine hookEngine,
+            com.agentplatform.memory.AgentMemoryStore memoryStore,
+            com.agentplatform.memory.MemoryRBACService memoryRBAC) {
         String primaryWorker = workerEndpoints.split(",")[0].trim();
         return new com.agentplatform.orchestration.codemode.CodeModeExecutionEngine(
-                workerClient, primaryWorker, llmService, hookEngine, null);
+                workerClient, primaryWorker, llmService, hookEngine, null, memoryStore, memoryRBAC);
     }
 
     @Bean
@@ -351,6 +366,13 @@ public class Application {
     @Bean
     public com.agentplatform.gitops.GitPromotionAuditService gitPromotionAuditService() {
         return new com.agentplatform.gitops.GitPromotionAuditService();
+    }
+
+    @Bean
+    public com.agentplatform.gitops.PromotionApprovalService promotionApprovalService(
+            ClusterConfigStore configStore,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        return new com.agentplatform.gitops.PromotionApprovalService(configStore, objectMapper);
     }
 
     @Bean

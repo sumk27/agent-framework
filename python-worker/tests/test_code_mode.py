@@ -1,7 +1,7 @@
 import pytest
 from typing import Any, Dict
 from agent_worker.code_mode_validator import CodeModeValidator
-from agent_worker.mcp_bridge import MCPBridge, CodeModeRunner, ApprovalInterruption
+from agent_worker.mcp_bridge import MCPBridge, CodeModeRunner, ApprovalInterruption, MemoryNamespace, RunContext, ReadOnlyDict
 from agent_worker.mcp_client import MCPClient
 
 
@@ -199,3 +199,121 @@ c = a / b
     assert "a" in res["localVariables"]
     assert res["localVariables"]["a"] == "10"
     assert "data" in res["localVariables"]
+
+
+def test_code_mode_memory_private_and_shared_read_write():
+    bridge = MCPBridge(mcp_clients={})
+    memory = MemoryNamespace(
+        private={"last_run": "2026-11-23T00:00:00Z", "counter": 5},
+        shared={"team_board": {"status": "GREEN"}},
+        read_only_keys=set()
+    )
+    code = """
+memory.private["counter"] += 1
+memory.private["new_note"] = "processed"
+memory.shared["team_board"]["status"] = "YELLOW"
+print(f"Updated counter: {memory.private['counter']}")
+"""
+    res = CodeModeRunner.execute(code, bridge, memory=memory)
+    assert res["success"] is True
+    assert "Updated counter: 6" in res["stdout"]
+    assert res["memoryState"]["private"]["counter"] == 6
+    assert res["memoryState"]["private"]["new_note"] == "processed"
+    assert res["memoryState"]["shared"]["team_board"]["status"] == "YELLOW"
+
+
+def test_code_mode_memory_read_only_protection():
+    bridge = MCPBridge(mcp_clients={})
+    memory = MemoryNamespace(
+        private={"agent_id": "auditor-1"},
+        shared={"infra_incidents": {"sev1_count": 0}},
+        read_only_keys={"infra_incidents"}
+    )
+    code = """
+# Reading is allowed
+count = memory.shared["infra_incidents"]["sev1_count"]
+# Writing must fail!
+memory.shared["infra_incidents"]["sev1_count"] = 99
+"""
+    res = CodeModeRunner.execute(code, bridge, memory=memory)
+    assert res["success"] is False
+    assert "PermissionError" in res["error"]
+    assert "READ_ONLY" in res["error"]
+
+
+def test_code_mode_memory_unclaimed_key_isolation():
+    bridge = MCPBridge(mcp_clients={})
+    memory = MemoryNamespace(
+        private={"agent_id": "auditor-1"},
+        shared={"allowed_topic": {"val": 123}},
+        read_only_keys=set()
+    )
+    code = """
+# Attempting to access an un-mounted / un-claimed shared memory
+secret = memory.shared["finance_payroll"]["bonus"]
+"""
+    res = CodeModeRunner.execute(code, bridge, memory=memory)
+    assert res["success"] is False
+    assert "KeyError" in res["error"]
+    assert "finance_payroll" in res["error"]
+
+
+def test_code_mode_context_airflow_interval():
+    bridge = MCPBridge(mcp_clients={})
+    ctx = RunContext(
+        interval_start="2026-11-24T00:00:00Z",
+        interval_end="2026-11-24T01:00:00Z"
+    )
+    code = """
+start = context.interval.start
+end = context.interval.end
+print(f"Processing window: {start} -> {end}")
+"""
+    res = CodeModeRunner.execute(code, bridge, context=ctx)
+    assert res["success"] is True
+    assert "Processing window: 2026-11-24T00:00:00Z -> 2026-11-24T01:00:00Z" in res["stdout"]
+
+
+def test_code_mode_group_section_hierarchical_access():
+    bridge = MCPBridge(mcp_clients={})
+    memory = MemoryNamespace(
+        private={"agent_id": "sre-lead"},
+        shared={
+            "sre-team/infra-incidents": {"status": "OPEN", "sev": 1},
+            "sec-ops/cve-alerts": {"cve_id": "CVE-2026-9999"}
+        },
+        read_only_keys={"sec-ops/cve-alerts"}
+    )
+    code = """
+# 1. Mutate own group board via memory.group['sre-team']['infra-incidents']
+memory.group["sre-team"]["infra-incidents"]["status"] = "TRIAGED"
+
+# 2. Read cross-group board via memory.group
+cve = memory.group["sec-ops"]["cve-alerts"]["cve_id"]
+
+# 3. Direct path access syntax sugar
+status = memory["sre-team/infra-incidents"]["status"]
+
+print(f"Incident is {status}, Alert is {cve}")
+"""
+    res = CodeModeRunner.execute(code, bridge, memory=memory)
+    assert res["success"] is True
+    assert "Incident is TRIAGED, Alert is CVE-2026-9999" in res["stdout"]
+    assert res["memoryState"]["shared"]["sre-team/infra-incidents"]["status"] == "TRIAGED"
+
+
+def test_code_mode_group_unauthorized_group_keyerror():
+    bridge = MCPBridge(mcp_clients={})
+    memory = MemoryNamespace(
+        private={"agent_id": "marketing-bot"},
+        shared={"marketing/campaigns": {"active": True}},
+        read_only_keys=set()
+    )
+    code = """
+# Attempting to access an unmounted group section raises KeyError
+data = memory.group["finance"]["salary-report"]
+"""
+    res = CodeModeRunner.execute(code, bridge, memory=memory)
+    assert res["success"] is False
+    assert "KeyError" in res["error"]
+    assert "finance" in res["error"]

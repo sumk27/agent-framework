@@ -17,12 +17,13 @@ class CodeModeValidator:
 
     RESTRICTED_BUILTINS: Set[str] = {
         "eval", "exec", "compile", "__import__", "globals", "locals",
-        "open", "input", "breakpoint", "memoryview"
+        "open", "input", "breakpoint", "memoryview", "bytearray", "vars", "dir"
     }
 
     RESTRICTED_ATTRIBUTES: Set[str] = {
         "__class__", "__subclasses__", "__bases__", "__mro__", "__code__",
-        "__globals__", "__builtins__", "__loader__", "__spec__"
+        "__globals__", "__builtins__", "__loader__", "__spec__",
+        "__closure__", "__dict__", "__self__", "__func__"
     }
 
     @classmethod

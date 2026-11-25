@@ -12,6 +12,9 @@ import com.agentplatform.gitops.GitAgentSyncService.GitSyncReport;
 import com.agentplatform.gitops.GitPromotionAuditService;
 import com.agentplatform.gitops.MultiTenantGitOpsService;
 import com.agentplatform.gitops.MultiTenantGitOpsService.GitOpsWebhookResult;
+import com.agentplatform.gitops.PromotionApprovalService;
+import com.agentplatform.gitops.PromotionRequest;
+import com.agentplatform.gitops.PromotionRequest.PromotionStatus;
 import com.agentplatform.gitops.TenantGitRepoConfig;
 import com.agentplatform.gitops.TenantGitRepoRegistry;
 import com.agentplatform.lifecycle.GitOpsSyncService;
@@ -49,6 +52,7 @@ public class GitOpsController {
     private final @Nullable SessionRouter sessionRouter;
     private final @Nullable RunResultPublisher runResultPublisher;
     private final @Nullable S3ClaimCheckStore s3ClaimCheckStore;
+    private final PromotionApprovalService promotionApprovalService;
 
     @org.springframework.beans.factory.annotation.Autowired
     public GitOpsController(
@@ -61,7 +65,8 @@ public class GitOpsController {
             @Nullable ClickHouseRunResultConsumer clickHouseConsumer,
             @Nullable SessionRouter sessionRouter,
             @Nullable RunResultPublisher runResultPublisher,
-            @Nullable S3ClaimCheckStore s3ClaimCheckStore) {
+            @Nullable S3ClaimCheckStore s3ClaimCheckStore,
+            @Nullable PromotionApprovalService promotionApprovalService) {
         this.agentRepo = agentRepo;
         this.gitopsService = gitopsService;
         this.gitAgentSyncService = gitAgentSyncService;
@@ -72,6 +77,24 @@ public class GitOpsController {
         this.sessionRouter = sessionRouter;
         this.runResultPublisher = runResultPublisher;
         this.s3ClaimCheckStore = s3ClaimCheckStore;
+        this.promotionApprovalService = promotionApprovalService != null
+                ? promotionApprovalService
+                : new PromotionApprovalService(null);
+    }
+
+    public GitOpsController(
+            AgentRepository agentRepo,
+            GitOpsSyncService gitopsService,
+            GitAgentSyncService gitAgentSyncService,
+            TenantGitRepoRegistry gitRepoRegistry,
+            MultiTenantGitOpsService multiTenantGitOpsService,
+            GitPromotionAuditService gitPromotionAuditService,
+            @Nullable ClickHouseRunResultConsumer clickHouseConsumer,
+            @Nullable SessionRouter sessionRouter,
+            @Nullable RunResultPublisher runResultPublisher,
+            @Nullable S3ClaimCheckStore s3ClaimCheckStore) {
+        this(agentRepo, gitopsService, gitAgentSyncService, gitRepoRegistry, multiTenantGitOpsService,
+                gitPromotionAuditService, clickHouseConsumer, sessionRouter, runResultPublisher, s3ClaimCheckStore, null);
     }
 
     public GitOpsController(
@@ -83,7 +106,7 @@ public class GitOpsController {
             GitPromotionAuditService gitPromotionAuditService,
             @Nullable ClickHouseRunResultConsumer clickHouseConsumer) {
         this(agentRepo, gitopsService, gitAgentSyncService, gitRepoRegistry, multiTenantGitOpsService,
-                gitPromotionAuditService, clickHouseConsumer, null, null, null);
+                gitPromotionAuditService, clickHouseConsumer, null, null, null, null);
     }
 
     public GitOpsController(
@@ -94,7 +117,7 @@ public class GitOpsController {
             MultiTenantGitOpsService multiTenantGitOpsService,
             GitPromotionAuditService gitPromotionAuditService) {
         this(agentRepo, gitopsService, gitAgentSyncService, gitRepoRegistry, multiTenantGitOpsService,
-                gitPromotionAuditService, null, null, null, null);
+                gitPromotionAuditService, null, null, null, null, null);
     }
 
     public record AgentDto(
@@ -186,84 +209,90 @@ public class GitOpsController {
     }
 
     /**
-     * Dev -> Prod Promotion Endpoint with health checks and release tagging.
+     * Backward-compatible Dev -> Prod Promotion Endpoint overload (default operator caller).
+     */
+    public ResponseEntity<?> promoteAgent(String agentName, String branchName) {
+        return promoteAgent(agentName, branchName, "operator", null, "default-tenant");
+    }
+
+    /**
+     * Dev -> Prod Promotion Endpoint with health checks, verification, and Maker-Checker enforcement.
+     * If the agent spec declares {@code requireApprovalToDeploy: true}, this endpoint initiates a
+     * {@link PromotionRequest} in {@code PENDING_APPROVAL} status, requiring sign-off by a Code Owner
+     * or Platform Admin (Separation of Duties).
      */
     @PostMapping("/agents/{name}/promote")
     public ResponseEntity<?> promoteAgent(
             @PathVariable("name") String agentName,
-            @RequestParam("branch") String branchName) {
+            @RequestParam("branch") String branchName,
+            @RequestHeader(name = "X-User-Id", required = false, defaultValue = "operator") String userId,
+            @RequestHeader(name = "X-User-Groups", required = false) @Nullable String userGroupsHeader,
+            @RequestParam(value = "tenantId", required = false, defaultValue = "default-tenant") String tenantId) {
         try {
-            GitOpsSyncService.ProdHead newHead = gitopsService.promoteToProd(agentName, branchName);
-            var release = gitPromotionAuditService.recordPromotion(
-                    agentName, newHead.currentVersion(), branchName, "main", newHead.commitSha());
+            Optional<AgentSpec> devSpecOpt = gitopsService.getDevBranch(agentName, branchName);
+            if (devSpecOpt.isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of(
+                        "error", "DEV_BRANCH_NOT_FOUND",
+                        "message", "Dev branch not found: " + branchName));
+            }
+            AgentSpec devSpec = devSpecOpt.get();
 
-            Optional<AgentSpec> devSpec = gitopsService.getDevBranch(agentName, branchName);
-            String yaml = "";
-            String ownerGroup = "engineering";
-            List<String> allowedGroups = List.of();
-            String classification = "INTERNAL";
+            boolean requiresApproval = devSpec.rbac() != null && devSpec.rbac().requireApprovalToDeploy();
+            if (requiresApproval) {
+                // 1. Enforce First-to-Prod CAS check upfront before creating approval request
+                Optional<GitOpsSyncService.ProdHead> currentProdOpt = gitopsService.getProdHead(agentName);
+                if (currentProdOpt.isPresent()) {
+                    String candidateBase = devSpec.metadata().baseVersion();
+                    if (candidateBase == null || !candidateBase.equals(currentProdOpt.get().currentVersion())) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                                "error", "PROMOTION_CONFLICT",
+                                "message", String.format(
+                                        "Promotion Conflict (First-to-Prod Lock): Production has advanced to version '%s'. " +
+                                        "Your branch '%s' is based on version '%s'. You must rebase production changes into your dev branch, re-test, and try again.",
+                                        currentProdOpt.get().currentVersion(), branchName, candidateBase)));
+                    }
+                }
 
-            if (devSpec.isPresent()) {
-                AgentSpec s = devSpec.get();
-                try {
-                    yaml = SpecParser.toYaml(s);
-                } catch (Exception ignored) {
+                // 2. Generate diff against current production baseline
+                Optional<AgentSpec> prodSpecOpt = Optional.empty();
+                if (currentProdOpt.isPresent()) {
+                    prodSpecOpt = agentRepo.getSpec(tenantId, agentName, currentProdOpt.get().currentVersion());
+                    if (prodSpecOpt.isEmpty()) {
+                        prodSpecOpt = gitopsService.getDevBranch(agentName, "main");
+                    }
                 }
-                if (s.rbac() != null) {
-                    ownerGroup = s.rbac().ownerGroup();
-                    allowedGroups = s.rbac().allowedGroups();
-                }
-                if (s.metadata().tags().contains("PUBLIC") || s.metadata().tags().contains("public")) {
-                    classification = "PUBLIC";
-                }
+                String diff = computeSpecDiffString(devSpec, prodSpecOpt.orElse(null));
+
+                // 3. Create PromotionRequest in PENDING_APPROVAL status
+                List<String> makerGroups = parseGroups(userGroupsHeader);
+                PromotionRequest req = promotionApprovalService.createRequest(
+                        tenantId,
+                        agentName,
+                        branchName,
+                        devSpec.metadata().version(),
+                        userId,
+                        makerGroups,
+                        diff,
+                        null);
+
+                Map<String, Object> resp = new LinkedHashMap<>();
+                resp.put("status", "PENDING_APPROVAL");
+                resp.put("requestId", req.id());
+                resp.put("agentName", agentName);
+                resp.put("candidateBranch", branchName);
+                resp.put("candidateVersion", devSpec.metadata().version());
+                resp.put("makerId", userId);
+                resp.put("makerGroups", makerGroups);
+                resp.put("requestedAt", req.requestedAt().toString());
+                resp.put("ownerGroup", devSpec.rbac().ownerGroup() != null ? devSpec.rbac().ownerGroup() : "unspecified");
+                resp.put("message", "Promotion request submitted. Awaiting sign-off from Code Owner (" +
+                        (devSpec.rbac().ownerGroup() != null ? devSpec.rbac().ownerGroup() : "any") +
+                        ") or Platform Admin.");
+                return ResponseEntity.status(HttpStatus.ACCEPTED).body(resp);
             }
 
-            devSpec.ifPresent(s -> {
-                agentRepo.saveSpec("default-tenant", s);
-            });
-
-            AgentSnapshotRecord snapshot = new AgentSnapshotRecord(
-                    UUID.randomUUID().toString(),
-                    "default-tenant",
-                    agentName,
-                    newHead.currentVersion(),
-                    devSpec.map(s -> s.metadata().baseVersion()).orElse(null),
-                    newHead.commitSha(),
-                    "operator",
-                    Instant.now(),
-                    yaml,
-                    ownerGroup,
-                    allowedGroups,
-                    classification);
-
-            // 1. Offload snapshot YAML to Amazon S3 / Claim Check Store
-            if (s3ClaimCheckStore != null && !yaml.isBlank()) {
-                try {
-                    s3ClaimCheckStore.storePayload("snapshot:" + agentName + ":" + newHead.currentVersion(), yaml);
-                } catch (Exception ignored) {
-                }
-            }
-
-            // 2. Publish snapshot to durable Kafka topic for stream consumers
-            if (runResultPublisher != null) {
-                try {
-                    runResultPublisher.publishAgentSnapshot(snapshot);
-                } catch (Exception ignored) {
-                }
-            }
-
-            // 3. Ingest into ClickHouse consumer for instantaneous OLAP queries
-            if (clickHouseConsumer != null) {
-                clickHouseConsumer.consumeAgentSnapshot(snapshot);
-            }
-
-            return ResponseEntity.ok(Map.of(
-                    "status", "PROMOTED",
-                    "agentName", newHead.agentName(),
-                    "version", newHead.currentVersion(),
-                    "commitSha", newHead.commitSha(),
-                    "releaseTag", release.releaseTag(),
-                    "deployedAt", newHead.deployedAt().toString()));
+            // Direct promotion when requireApprovalToDeploy is false
+            return executePromotionAndRecord(tenantId, agentName, branchName, userId, "direct-promoter", null);
         } catch (PreDeploymentHealthValidationException e) {
             Map<String, Object> errBody = new LinkedHashMap<>();
             errBody.put("error", "PRE_DEPLOYMENT_HEALTH_CHECK_FAILED");
@@ -276,6 +305,234 @@ public class GitOpsController {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
                     "error", "PROMOTION_CONFLICT",
                     "message", e.getMessage()));
+        }
+    }
+
+    /**
+     * Approves a pending PromotionRequest (Checker step).
+     * Enforces that checker != maker, and checker belongs to Code Owner group or platform-admin.
+     */
+    @PostMapping("/agents/{name}/promotions/{requestId}/approve")
+    public ResponseEntity<?> approvePromotion(
+            @PathVariable("name") String agentName,
+            @PathVariable("requestId") String requestId,
+            @RequestHeader(name = "X-User-Id", required = false, defaultValue = "admin") String checkerId,
+            @RequestHeader(name = "X-User-Groups", required = false) @Nullable String checkerGroupsHeader,
+            @RequestParam(value = "tenantId", required = false, defaultValue = "default-tenant") String tenantId,
+            @RequestBody(required = false) @Nullable Map<String, String> body) {
+        try {
+            List<String> checkerGroups = parseGroups(checkerGroupsHeader);
+            String comment = body != null ? body.get("comment") : null;
+
+            PromotionRequest req = promotionApprovalService.getRequest(tenantId, agentName, requestId)
+                    .orElseThrow(() -> new IllegalArgumentException("Promotion request not found: " + requestId));
+
+            AgentSpec candidateSpec = gitopsService.getDevBranch(agentName, req.candidateBranch())
+                    .orElseThrow(() -> new IllegalArgumentException("Candidate branch spec not found: " + req.candidateBranch()));
+
+            PromotionRequest approvedReq = promotionApprovalService.approve(
+                    tenantId, agentName, requestId, checkerId, checkerGroups, comment, candidateSpec);
+
+            return executePromotionAndRecord(
+                    tenantId, agentName, req.candidateBranch(), checkerId, approvedReq.checkerRole(), requestId);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "NOT_FOUND", "message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "INVALID_STATE", "message", e.getMessage()));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "FORBIDDEN", "message", e.getMessage()));
+        } catch (PreDeploymentHealthValidationException e) {
+            Map<String, Object> errBody = new LinkedHashMap<>();
+            errBody.put("error", "PRE_DEPLOYMENT_HEALTH_CHECK_FAILED");
+            errBody.put("message", e.getMessage() != null ? e.getMessage() : "Pre-deployment health validation failed");
+            if (e.report() != null) {
+                errBody.put("report", e.report());
+            }
+            return ResponseEntity.status(HttpStatus.FAILED_DEPENDENCY).body(errBody);
+        } catch (PromotionConflictException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "error", "PROMOTION_CONFLICT",
+                    "message", e.getMessage()));
+        }
+    }
+
+    /**
+     * Rejects a pending PromotionRequest (Checker step).
+     */
+    @PostMapping("/agents/{name}/promotions/{requestId}/reject")
+    public ResponseEntity<?> rejectPromotion(
+            @PathVariable("name") String agentName,
+            @PathVariable("requestId") String requestId,
+            @RequestHeader(name = "X-User-Id", required = false, defaultValue = "admin") String checkerId,
+            @RequestHeader(name = "X-User-Groups", required = false) @Nullable String checkerGroupsHeader,
+            @RequestParam(value = "tenantId", required = false, defaultValue = "default-tenant") String tenantId,
+            @RequestBody(required = false) @Nullable Map<String, String> body) {
+        try {
+            List<String> checkerGroups = parseGroups(checkerGroupsHeader);
+            String reason = body != null && body.containsKey("reason") ? body.get("reason") : "Rejected by reviewer";
+
+            PromotionRequest req = promotionApprovalService.getRequest(tenantId, agentName, requestId)
+                    .orElseThrow(() -> new IllegalArgumentException("Promotion request not found: " + requestId));
+
+            AgentSpec candidateSpec = gitopsService.getDevBranch(agentName, req.candidateBranch())
+                    .orElseThrow(() -> new IllegalArgumentException("Candidate branch spec not found: " + req.candidateBranch()));
+
+            PromotionRequest rejected = promotionApprovalService.reject(
+                    tenantId, agentName, requestId, checkerId, checkerGroups, reason, candidateSpec);
+
+            return ResponseEntity.ok(rejected);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "NOT_FOUND", "message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "INVALID_STATE", "message", e.getMessage()));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "FORBIDDEN", "message", e.getMessage()));
+        }
+    }
+
+    /**
+     * Lists all promotion requests for an agent.
+     */
+    @GetMapping("/agents/{name}/promotions")
+    public ResponseEntity<List<PromotionRequest>> listPromotions(
+            @PathVariable("name") String agentName,
+            @RequestParam(value = "status", required = false) @Nullable PromotionStatus status,
+            @RequestParam(value = "tenantId", required = false, defaultValue = "default-tenant") String tenantId) {
+        return ResponseEntity.ok(promotionApprovalService.listRequests(tenantId, agentName, status));
+    }
+
+    /**
+     * Retrieves a single promotion request by ID.
+     */
+    @GetMapping("/agents/{name}/promotions/{requestId}")
+    public ResponseEntity<?> getPromotion(
+            @PathVariable("name") String agentName,
+            @PathVariable("requestId") String requestId,
+            @RequestParam(value = "tenantId", required = false, defaultValue = "default-tenant") String tenantId) {
+        return promotionApprovalService.getRequest(tenantId, agentName, requestId)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+    }
+
+    /**
+     * Lists all active development / feature branches for an agent across the cluster (Retool-style).
+     */
+    @GetMapping("/agents/{name}/branches")
+    public ResponseEntity<Set<String>> listBranches(@PathVariable("name") String agentName) {
+        return ResponseEntity.ok(gitopsService.listDevBranches(agentName));
+    }
+
+    private ResponseEntity<?> executePromotionAndRecord(
+            String tenantId,
+            String agentName,
+            String branchName,
+            @Nullable String checkerId,
+            @Nullable String checkerRole,
+            @Nullable String requestId) throws PreDeploymentHealthValidationException, PromotionConflictException {
+
+        GitOpsSyncService.ProdHead newHead = gitopsService.promoteToProd(agentName, branchName);
+        var release = gitPromotionAuditService.recordPromotion(
+                agentName, newHead.currentVersion(), branchName, "main", newHead.commitSha());
+
+        Optional<AgentSpec> devSpec = gitopsService.getDevBranch(agentName, branchName);
+        String yaml = "";
+        String ownerGroup = "engineering";
+        List<String> allowedGroups = List.of();
+        String classification = "INTERNAL";
+
+        if (devSpec.isPresent()) {
+            AgentSpec s = devSpec.get();
+            try {
+                yaml = SpecParser.toYaml(s);
+            } catch (Exception ignored) {
+            }
+            if (s.rbac() != null) {
+                ownerGroup = s.rbac().ownerGroup();
+                allowedGroups = s.rbac().allowedGroups();
+            }
+            if (s.metadata().tags().contains("PUBLIC") || s.metadata().tags().contains("public")) {
+                classification = "PUBLIC";
+            }
+        }
+
+        devSpec.ifPresent(s -> {
+            agentRepo.saveSpec(tenantId, s);
+        });
+
+        AgentSnapshotRecord snapshot = new AgentSnapshotRecord(
+                UUID.randomUUID().toString(),
+                tenantId,
+                agentName,
+                newHead.currentVersion(),
+                devSpec.map(s -> s.metadata().baseVersion()).orElse(null),
+                newHead.commitSha(),
+                checkerId != null ? checkerId : "operator",
+                Instant.now(),
+                yaml,
+                ownerGroup,
+                allowedGroups,
+                classification);
+
+        if (s3ClaimCheckStore != null && !yaml.isBlank()) {
+            try {
+                s3ClaimCheckStore.storePayload("snapshot:" + agentName + ":" + newHead.currentVersion(), yaml);
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (runResultPublisher != null) {
+            try {
+                runResultPublisher.publishAgentSnapshot(snapshot);
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (clickHouseConsumer != null) {
+            clickHouseConsumer.consumeAgentSnapshot(snapshot);
+        }
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("status", "PROMOTED");
+        resp.put("agentName", newHead.agentName());
+        resp.put("version", newHead.currentVersion());
+        resp.put("commitSha", newHead.commitSha());
+        resp.put("releaseTag", release.releaseTag());
+        resp.put("deployedAt", newHead.deployedAt().toString());
+        if (checkerId != null) {
+            resp.put("checkerId", checkerId);
+        }
+        if (checkerRole != null) {
+            resp.put("checkerRole", checkerRole);
+        }
+        if (requestId != null) {
+            resp.put("requestId", requestId);
+        }
+        return ResponseEntity.ok(resp);
+    }
+
+    private List<String> parseGroups(@Nullable String groupsHeader) {
+        if (groupsHeader == null || groupsHeader.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(groupsHeader.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+
+    private @Nullable String computeSpecDiffString(AgentSpec sourceSpec, @Nullable AgentSpec targetSpec) {
+        try {
+            String sourceYaml = SpecParser.toYaml(sourceSpec);
+            if (targetSpec == null) {
+                return "+ (New Candidate Spec)\n" + sourceYaml;
+            }
+            String targetYaml = SpecParser.toYaml(targetSpec);
+            List<String> targetLines = Arrays.asList(targetYaml.split("\\R"));
+            List<String> sourceLines = Arrays.asList(sourceYaml.split("\\R"));
+            List<String> diffLines = computeLineDiff(targetLines, sourceLines);
+            return String.join("\n", diffLines);
+        } catch (Exception e) {
+            return null;
         }
     }
 

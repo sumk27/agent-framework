@@ -53,8 +53,25 @@ public class RemoteWorkerClient {
         @Nullable String error,
         @Nullable Map<String, String> localVariables,
         @Nullable String traceback,
-        @Nullable Map<String, Object> pendingApproval
-    ) {}
+        @Nullable Map<String, Object> pendingApproval,
+        @Nullable Map<String, Object> memoryState
+    ) {
+        public CodeModeExecuteResponse(
+            boolean success,
+            String status,
+            String stdout,
+            String stderr,
+            long durationMs,
+            List<Map<String, Object>> journal,
+            Map<String, Object> sessionState,
+            @Nullable String error,
+            @Nullable Map<String, String> localVariables,
+            @Nullable String traceback,
+            @Nullable Map<String, Object> pendingApproval
+        ) {
+            this(success, status, stdout, stderr, durationMs, journal, sessionState, error, localVariables, traceback, pendingApproval, null);
+        }
+    }
 
     public RemoteWorkerClient() {
         this(HttpClient.newBuilder()
@@ -291,6 +308,25 @@ public class RemoteWorkerClient {
         @Nullable Map<String, Object> sessionState,
         int timeoutSeconds
     ) {
+        return executeCodeMode(workerBaseUrl, code, mcpServers, userId, userToken, approvalRequiredTools, priorJournal, sessionState, timeoutSeconds, null, null);
+    }
+
+    /**
+     * Executes validated Python code with memory isolation and runtime interval context.
+     */
+    public CodeModeExecuteResponse executeCodeMode(
+        String workerBaseUrl,
+        String code,
+        Map<String, Map<String, Object>> mcpServers,
+        String userId,
+        @Nullable String userToken,
+        List<String> approvalRequiredTools,
+        @Nullable List<Map<String, Object>> priorJournal,
+        @Nullable Map<String, Object> sessionState,
+        int timeoutSeconds,
+        @Nullable Map<String, Object> memoryContext,
+        @Nullable Map<String, Object> intervalContext
+    ) {
         try {
             Map<String, Object> payload = new HashMap<>();
             payload.put("code", code);
@@ -300,6 +336,8 @@ public class RemoteWorkerClient {
             payload.put("approval_required_tools", approvalRequiredTools);
             if (priorJournal != null) payload.put("prior_journal", priorJournal);
             if (sessionState != null) payload.put("session_state", sessionState);
+            if (memoryContext != null) payload.put("memory_context", memoryContext);
+            if (intervalContext != null) payload.put("interval_context", intervalContext);
             payload.put("timeout_seconds", timeoutSeconds);
 
             String json = objectMapper.writeValueAsString(payload);
@@ -360,13 +398,21 @@ public class RemoteWorkerClient {
                     }
                 }
 
+                Map<String, Object> memState = null;
+                if (map.get("memoryState") instanceof Map<?, ?> m) {
+                    memState = new HashMap<>();
+                    for (Map.Entry<?, ?> entry : m.entrySet()) {
+                        memState.put(String.valueOf(entry.getKey()), entry.getValue());
+                    }
+                }
+
                 return new CodeModeExecuteResponse(
-                    success, status, stdout, stderr, dur, journal, sState, error, localVars, tb, pendingApproval
+                    success, status, stdout, stderr, dur, journal, sState, error, localVars, tb, pendingApproval, memState
                 );
             }
             return new CodeModeExecuteResponse(
                 false, "HTTP_ERROR", "", "Worker HTTP " + response.statusCode(), 0L, java.util.List.of(), Map.of(),
-                "Remote worker returned HTTP " + response.statusCode(), null, null, null
+                "Remote worker returned HTTP " + response.statusCode(), null, null, null, null
             );
         } catch (Exception e) {
             return new CodeModeExecuteResponse(

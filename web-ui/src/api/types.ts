@@ -175,13 +175,35 @@ export interface GitSyncReport {
   message: string;
 }
 
+export interface PromotionRequest {
+  id: string;
+  tenantId: string;
+  agentName: string;
+  candidateBranch: string;
+  candidateVersion: string;
+  targetEnvironment: string;
+  makerId: string;
+  makerGroups: string[];
+  requestedAt: string;
+  status: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  checkerId?: string | null;
+  checkerRole?: string | null;
+  checkerComment?: string | null;
+  reviewedAt?: string | null;
+  specDiff?: string | null;
+  verificationReport?: Record<string, unknown> | null;
+}
+
 export interface PromoteResponse {
   status: string;
   agentName: string;
-  version: string;
+  version?: string;
   commitSha?: string;
   releaseTag?: string;
-  deployedAt: string;
+  deployedAt?: string;
+  requestId?: string;
+  makerId?: string;
+  message?: string;
 }
 
 export interface RebaseResponse {

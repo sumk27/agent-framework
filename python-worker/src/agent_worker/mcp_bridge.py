@@ -175,6 +175,105 @@ class MCPBridge:
         return result
 
 
+class ReadOnlyDict(dict):
+    """Immutable dictionary view preventing unauthorized mutations to READ_ONLY memory."""
+    def __setitem__(self, key: Any, value: Any) -> None:
+        raise PermissionError(f"Cannot mutate key '{key}' in READ_ONLY memory. Access mode is restricted to read-only.")
+
+    def __delitem__(self, key: Any) -> None:
+        raise PermissionError(f"Cannot delete key '{key}' from READ_ONLY memory. Access mode is restricted to read-only.")
+
+    def pop(self, *args: Any, **kwargs: Any) -> Any:
+        raise PermissionError("Cannot pop items from READ_ONLY memory. Access mode is restricted to read-only.")
+
+    def popitem(self) -> Any:
+        raise PermissionError("Cannot pop items from READ_ONLY memory. Access mode is restricted to read-only.")
+
+    def clear(self) -> None:
+        raise PermissionError("Cannot clear READ_ONLY memory. Access mode is restricted to read-only.")
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        raise PermissionError("Cannot update READ_ONLY memory. Access mode is restricted to read-only.")
+
+    def setdefault(self, key: Any, default: Any = None) -> Any:
+        raise PermissionError("Cannot setdefault in READ_ONLY memory. Access mode is restricted to read-only.")
+
+
+class MemoryNamespace:
+    """Pre-mounted private and group-shared memory context for Code Mode agents.
+    
+    Attributes:
+        private: Dict representing private memory state of this agent.
+        shared: Dict representing mounted shared memory blackboards.
+        group: Dict mapping group_name -> {topic: state} for clean group-scoped access.
+    """
+    def __init__(
+        self,
+        private: Optional[Dict[str, Any]] = None,
+        shared: Optional[Dict[str, Any]] = None,
+        read_only_keys: Optional[Set[str]] = None,
+    ):
+        self.private: Dict[str, Any] = dict(private) if private else {}
+        self.shared: Dict[str, Any] = {}
+        self.group: Dict[str, Dict[str, Any]] = {}
+        ro_keys = read_only_keys or set()
+
+        if shared:
+            for k, v in shared.items():
+                is_ro = k in ro_keys
+                val = ReadOnlyDict(v) if is_ro and isinstance(v, dict) else (dict(v) if isinstance(v, dict) else v)
+                self.shared[k] = val
+
+                # Populate group-scoped section: memory.group["sre-team"]["infra-incidents"]
+                if "/" in k:
+                    grp, topic = k.split("/", 1)
+                    if grp not in self.group:
+                        self.group[grp] = {}
+                    self.group[grp][topic] = val
+
+    def __getitem__(self, key: str) -> Any:
+        """Syntactic sugar allowing memory['group/topic'] direct lookup."""
+        if key in self.shared:
+            return self.shared[key]
+        if "/" in key:
+            grp, topic = key.split("/", 1)
+            if grp in self.group and topic in self.group[grp]:
+                return self.group[grp][topic]
+        raise KeyError(key)
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes mutable memory state back to dictionary for persistence."""
+        serialized_shared = {}
+        for k, v in self.shared.items():
+            if isinstance(v, (dict, ReadOnlyDict)):
+                serialized_shared[k] = dict(v)
+            else:
+                serialized_shared[k] = v
+        return {
+            "private": dict(self.private),
+            "shared": serialized_shared
+        }
+
+
+class RunInterval:
+    """Airflow-style execution time interval."""
+    def __init__(self, start: Optional[str] = None, end: Optional[str] = None):
+        self.start = start
+        self.end = end
+
+    def __repr__(self) -> str:
+        return f"<RunInterval start='{self.start}' end='{self.end}'>"
+
+
+class RunContext:
+    """Runtime execution context for periodic/autonomous runs."""
+    def __init__(self, interval_start: Optional[str] = None, interval_end: Optional[str] = None):
+        self.interval = RunInterval(interval_start, interval_end)
+
+    def __repr__(self) -> str:
+        return f"<RunContext interval={self.interval}>"
+
+
 class CodeModeRunner:
     """Executes validated Python code in an isolated scope with stdout capture & state extraction."""
 
@@ -183,9 +282,13 @@ class CodeModeRunner:
         code: str,
         bridge: MCPBridge,
         session_state: Optional[Dict[str, Any]] = None,
+        memory: Optional[MemoryNamespace] = None,
+        context: Optional[RunContext] = None,
         timeout_seconds: int = 30
     ) -> Dict[str, Any]:
         session_dict = session_state if session_state is not None else {}
+        memory_obj = memory if memory is not None else MemoryNamespace()
+        context_obj = context if context is not None else RunContext()
 
         # Build safe isolated globals dictionary
         safe_globals: Dict[str, Any] = {
@@ -196,6 +299,8 @@ class CodeModeRunner:
             } if hasattr(__builtins__, "__dict__") else __builtins__,
             "mcp": bridge,
             "session": session_dict,
+            "memory": memory_obj,
+            "context": context_obj,
             "json": json,
         }
 
@@ -239,6 +344,7 @@ class CodeModeRunner:
                 "durationMs": duration_ms,
                 "journal": bridge.journal,
                 "sessionState": session_dict,
+                "memoryState": memory_obj.to_dict(),
                 "error": None,
                 "localVariables": None,
                 "traceback": None,
@@ -255,6 +361,7 @@ class CodeModeRunner:
                 "durationMs": duration_ms,
                 "journal": bridge.journal,
                 "sessionState": session_dict,
+                "memoryState": memory_obj.to_dict(),
                 "error": str(ai),
                 "localVariables": None,
                 "traceback": None,
@@ -278,7 +385,7 @@ class CodeModeRunner:
             if tb and tb.tb_frame:
                 frame_locals = tb.tb_frame.f_locals
                 for k, v in frame_locals.items():
-                    if not k.startswith("_") and k not in {"mcp", "session", "json", "math", "datetime", "re"}:
+                    if not k.startswith("_") and k not in {"mcp", "session", "memory", "context", "json", "math", "datetime", "re"}:
                         try:
                             local_vars_snapshot[k] = repr(v)[:200]
                         except Exception:
@@ -292,6 +399,7 @@ class CodeModeRunner:
                 "durationMs": duration_ms,
                 "journal": bridge.journal,
                 "sessionState": session_dict,
+                "memoryState": memory_obj.to_dict(),
                 "error": f"{type(e).__name__}: {str(e)}",
                 "localVariables": local_vars_snapshot,
                 "traceback": tb_str,
@@ -301,3 +409,14 @@ class CodeModeRunner:
         finally:
             sys.stdout = old_stdout
             sys.stderr = old_stderr
+            try:
+                stdout_buf.close()
+                stderr_buf.close()
+            except Exception:
+                pass
+            try:
+                safe_globals.clear()
+            except Exception:
+                pass
+            import gc
+            gc.collect()

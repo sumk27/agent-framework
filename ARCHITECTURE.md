@@ -69,3 +69,36 @@ flowchart TD
 - **DynamoDB Single-Table**: High-throughput storage with transparent S3 Claim-Check offloading for payloads exceeding 256 KB.
 - **Kafka to ClickHouse OLAP Streaming**: Execution event records (`ExecutionEventRecord`) stream to Kafka (`agent-run-results-v1`) and ingest into ClickHouse for real-time cost, latency, and token analytics.
 - **OpenTelemetry GenAI**: Full semantic conventions tracing prompt/completion tokens, model classes, latencies, and tool invocation spans.
+
+### 5. Cross-Run Shared & Private Memory System
+- **Two-Level Key Hierarchies (`<ownerGroup>/<topic>`)**: Eliminates naming collisions across departments and provides instant, self-documenting ownership boundaries.
+- **Zero-Claim Private Memory**: Every agent automatically receives its private memory partition (`agent:{tenant}:{name}:private`) isolated from all other agents.
+- **Cross-Group Shared Blackboards**: Owners declare `allowedGroups`, `writeAccess` (`owner_only` | `allowed_groups`), and `publicFields` data masking. Outside groups claim memory via `READ_ONLY` claims.
+- **Multi-Layer Hard-Gate Security**:
+  - *Gate 1 (Control Plane)*: Validates caller group against `allowedGroups`. Rejects unauthorized claims with HTTP 403 Forbidden.
+  - *Gate 2 (Field Stripping)*: Non-public attributes (passwords, tokens) are stripped before sending state to reader agents.
+  - *Gate 3 (Worker Isolation)*: Python workers have zero database credentials. Only pre-approved keys are mounted (unclaimed keys raise `KeyError`).
+  - *Gate 4 (ReadOnlyDict)*: Mutations on `READ_ONLY` shared memory raise `PermissionError` in-process.
+  - *Gate 5 (Process Hygiene)*: The worker `finally:` block triggers `safe_globals.clear()` and `gc.collect()` to guarantee zero memory leakage between runs.
+- **Airflow-Style Time Intervals**: Runtime injection of `context.interval.start` and `.end` ensures continuous cron execution without rigid schema definitions.
+- **Team Governance (`.github/CODEOWNERS`)**: Project specs are partitioned by team (`agents/<team>/`) with branch protection rules enforcing code review by designated Code Owners before PR merges.
+
+## 6. GitOps Promotion Lifecycle: Retool-Style Multi-Dev & Maker-Checker Flow
+
+### Retool-Style Multi-Dev Branch Isolation
+To prevent concurrent developers from clobbering each other's agent prompts, tools, or memory configs (the "shared whiteboard" hazard), the platform models development as isolated branches:
+- **Feature Branches**: Every engineer works in a dedicated branch namespace stored in Redis/ClusterConfigStore under `dev_branch:{agentName}:{branchName}` (e.g. `dev_branch:sre-incident-lead:alice-latency-opt`).
+- **Runtime Sandboxing**: Dev runs execute against the developer's specific branch specification without affecting production or other team members.
+- **First-to-Prod CAS Lock**: Promotions enforce strict base-version fast-forward validation (`devSpec.metadata().baseVersion() == currentProd.currentVersion()`). If a teammate promotes first, subsequent promotions are rejected with HTTP 409 Conflict, requiring the developer to rebase and re-verify.
+
+### Enterprise Four-Eyes (Maker-Checker) Governance
+When an agent specification declares `spec.rbac.requireApprovalToDeploy: true`:
+- **Maker Phase**:
+  - The developer clicks "Promote Candidate to Prod" or calls `POST /v1/agents/{name}/promote`.
+  - The control plane validates candidate health, runs verification tests, computes the unified spec diff against production, and creates a `PromotionRequest` in `PENDING_APPROVAL` status (HTTP 202 Accepted).
+  - Live production traffic and `prodHead` are **not** updated.
+- **Checker Phase (Hard Gate Enforcement)**:
+  - **Separation of Duties**: `checkerId != makerId`. A developer cannot approve their own promotion request (returns HTTP 403 Forbidden).
+  - **Code Owner / Admin Authority**: The checker must belong to the spec's `ownerGroup` (aligned with `.github/CODEOWNERS`) or have the `platform-admin` role.
+  - Upon Checker approval (`POST /v1/agents/{name}/promotions/{id}/approve`), the control plane atomically advances `prodHead`, offloads the release snapshot to S3/Kafka/ClickHouse, and begins canary traffic allocation.
+  - Reviewers can also reject with a reason via `POST /v1/agents/{name}/promotions/{id}/reject`.

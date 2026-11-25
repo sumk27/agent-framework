@@ -1,0 +1,32 @@
+apiVersion: agentplatform.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: support-triage-agent
+  version: "1.0.0"
+  description: "Customer Support agent cross-reading active SRE incident state to notify affected customers."
+
+rbac:
+  ownerGroup: customer-support            # Member of customer-support, NOT sre-team
+  allowedGroups: ["customer-support"]
+
+memory:
+  enabled: true
+  claims:
+    # Explicit cross-group claim into SRE team's incident board
+    - key: sre-team/infra-incidents
+      accessMode: READ_ONLY               # Automatically wrapped in ReadOnlyDict
+  storage:
+    durable: false                        # Fast ephemeral Redis cache for private memory
+    ttlSeconds: 3600
+
+executionMode: code_mode
+
+modelClasses:
+  default:
+    provider: openai
+    modelName: gpt-4o-mini
+    temperature: 0.1
+
+steps:
+  - id: check_incidents
+    modelClass: default

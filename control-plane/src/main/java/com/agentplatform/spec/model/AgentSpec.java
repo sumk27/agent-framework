@@ -64,8 +64,33 @@ public record AgentSpec(
 
     @JsonProperty("executionMode")
     @Nullable
-    String executionMode
+    String executionMode,
+
+    @JsonProperty("memory")
+    @Valid
+    MemoryConfig memory
 ) {
+    public AgentSpec(
+        String apiVersion,
+        String kind,
+        MetadataDef metadata,
+        @Nullable String instructions,
+        @Nullable Map<String, Object> inputSchema,
+        RBACConfig rbac,
+        Map<String, ModelClassDef> modelClasses,
+        List<StepDef> steps,
+        CacheConfig caching,
+        CompactionConfig compaction,
+        ToolCollectionDef tools,
+        VerificationConfig verification,
+        TelemetryConfig telemetry,
+        HooksConfig hooks,
+        ScheduleConfig schedule,
+        @Nullable String executionMode
+    ) {
+        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, executionMode, MemoryConfig.disabled());
+    }
+
     public AgentSpec(
         String apiVersion,
         String kind,
@@ -83,7 +108,7 @@ public record AgentSpec(
         HooksConfig hooks,
         ScheduleConfig schedule
     ) {
-        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, "tool_calling");
+        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, "tool_calling", MemoryConfig.disabled());
     }
 
     public AgentSpec(
@@ -101,7 +126,7 @@ public record AgentSpec(
         HooksConfig hooks,
         ScheduleConfig schedule
     ) {
-        this(apiVersion, kind, metadata, null, null, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, "tool_calling");
+        this(apiVersion, kind, metadata, null, null, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, "tool_calling", MemoryConfig.disabled());
     }
 
     public AgentSpec {
@@ -119,6 +144,7 @@ public record AgentSpec(
         hooks = hooks == null ? HooksConfig.empty() : hooks;
         schedule = schedule == null ? ScheduleConfig.empty() : schedule;
         executionMode = (executionMode == null || executionMode.isBlank()) ? "tool_calling" : executionMode;
+        memory = memory == null ? MemoryConfig.disabled() : memory;
     }
 
     @JsonIgnore
