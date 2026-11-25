@@ -5,8 +5,15 @@ Enforces execution timeouts, input argument mapping, and error isolation.
 
 import asyncio
 import inspect
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from agent_worker.tool_loader import ToolMetadata
+from agent_worker.sandbox_guard import (
+    SandboxPolicy,
+    SandboxSecurityError,
+    sandbox_execution_context,
+    ResourceGovernor,
+    EnvironmentSanitizer,
+)
 
 
 def adapt_arguments_for_callable(fn: Any, raw_args: Dict[str, Any]) -> Dict[str, Any]:
@@ -148,6 +155,7 @@ class ToolSandbox:
         tool_code: str,
         test_code: str,
         timeout_seconds: int = 15,
+        policy: Optional[SandboxPolicy] = None,
     ) -> TestSuiteResult:
         import tempfile
         import os
@@ -155,7 +163,19 @@ class ToolSandbox:
         import re
         import time
 
+        active_policy = policy or SandboxPolicy()
         start_time = time.perf_counter()
+
+        # Sanitize subprocess environment and configure preexec resource limits
+        clean_env = EnvironmentSanitizer.sanitize(
+            injected_secrets=active_policy.injected_secrets,
+            strip_sensitive=active_policy.strip_environment
+        )
+        preexec_fn = ResourceGovernor.get_subprocess_preexec(
+            max_cpu_seconds=timeout_seconds,
+            max_memory_mb=active_policy.max_memory_mb
+        )
+
         with tempfile.TemporaryDirectory() as tmpdir:
             tool_path = os.path.join(tmpdir, "tool_module.py")
             with open(tool_path, "w", encoding="utf-8") as f:
@@ -178,6 +198,8 @@ class ToolSandbox:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     cwd=tmpdir,
+                    env=clean_env,
+                    preexec_fn=preexec_fn,
                 )
                 stdout_bytes, stderr_bytes = await asyncio.wait_for(
                     proc.communicate(), timeout=timeout_seconds
@@ -242,28 +264,47 @@ class ToolSandbox:
                 )
 
     @staticmethod
-    async def execute(tool: ToolMetadata, arguments: Dict[str, Any], timeout_seconds: int = 30) -> ToolExecutionResult:
+    async def execute(
+        tool: ToolMetadata,
+        arguments: Dict[str, Any],
+        timeout_seconds: int = 30,
+        policy: Optional[SandboxPolicy] = None,
+    ) -> ToolExecutionResult:
         import time
         start_time = time.perf_counter()
+        active_policy = policy or SandboxPolicy()
 
         try:
             fn = tool.callable_fn
             adapted_args = adapt_arguments_for_callable(fn, arguments)
             is_async = inspect.iscoroutinefunction(fn)
 
+            def _sync_exec():
+                with sandbox_execution_context(active_policy):
+                    return fn(**adapted_args)
+
             if is_async:
-                output = await asyncio.wait_for(fn(**adapted_args), timeout=timeout_seconds)
+                with sandbox_execution_context(active_policy):
+                    output = await asyncio.wait_for(fn(**adapted_args), timeout=timeout_seconds)
             else:
                 # Run synchronous function in default thread pool to avoid blocking the event loop
                 loop = asyncio.get_running_loop()
-                output = await asyncio.wait_for(
-                    loop.run_in_executor(None, lambda: fn(**adapted_args)),
-                    timeout=timeout_seconds
-                )
+                with sandbox_execution_context(active_policy):
+                    output = await asyncio.wait_for(
+                        loop.run_in_executor(None, _sync_exec),
+                        timeout=timeout_seconds
+                    )
 
             duration = int((time.perf_counter() - start_time) * 1000)
             return ToolExecutionResult(success=True, output=output, duration_ms=duration)
 
+        except SandboxSecurityError as sse:
+            duration = int((time.perf_counter() - start_time) * 1000)
+            return ToolExecutionResult(
+                success=False,
+                error=f"SandboxSecurityError: {str(sse)}",
+                duration_ms=duration
+            )
         except asyncio.TimeoutError:
             duration = int((time.perf_counter() - start_time) * 1000)
             return ToolExecutionResult(

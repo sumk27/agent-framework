@@ -152,3 +152,25 @@ To eliminate credential leakage and replace insecure process environment variabl
   - Binds the 128-bit authentication tag to the `tenantId` via Additional Authenticated Data (AAD), mathematically preventing cross-tenant ciphertext swapping or tampering.
   - Prefix format: `enc:v1:<base64(iv + ciphertext + tag)>` with transparent zero-downtime migration for legacy plaintext records.
 
+---
+
+## 9. Tool Sandboxing & Process Isolation Subsystem
+
+To protect compute nodes from Server-Side Request Forgery (SSRF), cloud metadata exfiltration, fork bombs, and credential leakage during local tool and Code-Mode execution:
+
+- **Network Egress Firewall (`NetworkSandboxGuard`)**:
+  - Intercepts low-level POSIX and Python `socket.connect` / `socket.connect_ex` syscalls.
+  - **Cloud Metadata & Private Network Isolation**: Blocks outbound connections to link-local metadata endpoints (`169.254.0.0/16` for AWS, GCP, Azure), loopback (`127.0.0.0/8`, `::1/128`), and RFC 1918 private subnets (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`).
+  - **DNS Rebinding Protection**: Resolves domain names prior to socket binding and rejects any domain resolving to private or metadata addresses.
+  - **Whitelist Enforcement**: In `RESTRICTED` mode, tools can only communicate with explicitly declared `allowed_hosts`.
+
+- **Environment Sanitization & Ephemeral Credential Injection (`EnvironmentSanitizer`)**:
+  - Strips host infrastructure credentials matching sensitive prefixes (`AWS_`, `VAULT_`, `REDIS_`, `KAFKA_`, `PLATFORM_`, `TEMPORAL_`) and suffixes (`_KEY`, `_SECRET`, `_PASSWORD`, `_TOKEN`, `_DSN`, `_AUTH`).
+  - Protects standard OS variables (`PATH`, `PYTHONPATH`, `LANG`).
+  - Injects scoped ephemeral secrets directly into the tool runtime context without persisting them in process environment.
+
+- **POSIX Resource Governance (`ResourceGovernor`)**:
+  - Enforces CPU execution time limits (`RLIMIT_CPU`) and file generation ceilings (`RLIMIT_FSIZE` capped at 50MB) via `preexec_fn` during subprocess test runs and tool execution.
+  - Platform-adaptive memory governance preventing virtual memory exhaustion attacks while maintaining macOS and Linux cross-platform stability.
+
+

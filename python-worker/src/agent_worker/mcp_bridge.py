@@ -14,6 +14,11 @@ import traceback
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from agent_worker.mcp_client import MCPClient, AuthChallengeException
+from agent_worker.sandbox_guard import (
+    SandboxPolicy,
+    SandboxSecurityError,
+    sandbox_execution_context,
+)
 
 
 class ApprovalInterruption(Exception):
@@ -284,11 +289,13 @@ class CodeModeRunner:
         session_state: Optional[Dict[str, Any]] = None,
         memory: Optional[MemoryNamespace] = None,
         context: Optional[RunContext] = None,
-        timeout_seconds: int = 30
+        timeout_seconds: int = 30,
+        sandbox_policy: Optional[SandboxPolicy] = None,
     ) -> Dict[str, Any]:
         session_dict = session_state if session_state is not None else {}
         memory_obj = memory if memory is not None else MemoryNamespace()
         context_obj = context if context is not None else RunContext()
+        active_policy = sandbox_policy or SandboxPolicy()
 
         # Build safe isolated globals dictionary
         safe_globals: Dict[str, Any] = {
@@ -328,9 +335,10 @@ class CodeModeRunner:
             sys.stdout = stdout_buf
             sys.stderr = stderr_buf
 
-            # Compile into bytecode
-            compiled = compile(code, "<code_mode_script>", "exec")
-            exec(compiled, safe_globals)
+            with sandbox_execution_context(active_policy):
+                # Compile into bytecode
+                compiled = compile(code, "<code_mode_script>", "exec")
+                exec(compiled, safe_globals)
 
             duration_ms = int((time.perf_counter() - start_time) * 1000)
             stdout = stdout_buf.getvalue()

@@ -15,6 +15,7 @@ from agent_worker.hooks import WorkerHookMiddleware, HookAction
 from agent_worker.langgraph_runner import execute_graph_spec, GraphRunResult
 from agent_worker.code_mode_validator import CodeModeValidator
 from agent_worker.mcp_bridge import MCPBridge, CodeModeRunner, ApprovalInterruption, MemoryNamespace, RunContext
+from agent_worker.sandbox_guard import SandboxPolicy, SandboxSecurityError
 
 
 app = FastAPI(
@@ -32,6 +33,7 @@ class ToolExecuteRequest(BaseModel):
     timeout_seconds: int = 30
     base_dir: str = "."
     hooks: Optional[Dict[str, Any]] = None
+    sandbox: Optional[SandboxPolicy] = None
 
 
 class ToolHealthRequest(BaseModel):
@@ -45,6 +47,7 @@ class ToolTestRequest(BaseModel):
     inline_code: str
     test_code: str
     timeout_seconds: int = 15
+    sandbox: Optional[SandboxPolicy] = None
 
 
 class MCPHealthRequest(BaseModel):
@@ -94,6 +97,7 @@ class CodeModeExecuteRequest(BaseModel):
     memory_context: Optional[Dict[str, Any]] = None
     interval_context: Optional[Dict[str, Any]] = None
     timeout_seconds: int = 30
+    sandbox: Optional[SandboxPolicy] = None
 
 
 @app.get("/health")
@@ -125,7 +129,7 @@ async def execute_tool(req: ToolExecuteRequest):
         else:
             raise HTTPException(status_code=400, detail="Either entrypoint or inline_code must be provided")
 
-        result = await ToolSandbox.execute(tool, effective_args, timeout_seconds=req.timeout_seconds)
+        result = await ToolSandbox.execute(tool, effective_args, timeout_seconds=req.timeout_seconds, policy=req.sandbox)
 
         # PostTool Hook Interception (Secret Scrubbing & Content Bounds)
         post_tool_res = WorkerHookMiddleware.evaluate_post_tool(req.name, result.output, req.hooks)
@@ -194,6 +198,7 @@ async def test_tool(req: ToolTestRequest):
         tool_code=req.inline_code,
         test_code=req.test_code,
         timeout_seconds=req.timeout_seconds,
+        policy=req.sandbox,
     )
     return res.to_dict()
 
@@ -342,6 +347,7 @@ async def execute_code_mode(req: CodeModeExecuteRequest):
         memory=memory_ns,
         context=run_ctx,
         timeout_seconds=req.timeout_seconds,
+        sandbox_policy=req.sandbox,
     )
     res["validation"] = val
     return res
