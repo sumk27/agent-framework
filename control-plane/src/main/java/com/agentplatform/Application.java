@@ -202,8 +202,22 @@ public class Application {
     }
 
     @Bean
-    public SecurityCredentialStore securityCredentialStore(@Nullable DynamoDbClient dynamoDbClient) {
-        return new DynamoSecurityStore(dynamoDbClient);
+    public com.agentplatform.security.secrets.KmsEnvelopeEncryptor kmsEnvelopeEncryptor() {
+        return new com.agentplatform.security.secrets.KmsEnvelopeEncryptor();
+    }
+
+    @Bean
+    public SecurityCredentialStore securityCredentialStore(
+            @Nullable DynamoDbClient dynamoDbClient,
+            com.agentplatform.security.secrets.KmsEnvelopeEncryptor encryptor) {
+        return new DynamoSecurityStore(dynamoDbClient, "agent_security_store", encryptor);
+    }
+
+    @Bean
+    public com.agentplatform.security.secrets.SecretManager secretManager(
+            java.util.List<com.agentplatform.security.secrets.SecretProvider> providers,
+            SecurityCredentialStore credentialStore) {
+        return new com.agentplatform.security.secrets.SecretManager(providers, credentialStore);
     }
 
     @Bean
@@ -253,8 +267,14 @@ public class Application {
     }
 
     @Bean
-    public com.agentplatform.llm.LLMProviderService llmProviderService() {
-        return new com.agentplatform.llm.DefaultLLMProviderService();
+    public com.agentplatform.llm.LLMProviderService llmProviderService(
+            com.agentplatform.security.secrets.SecretManager secretManager) {
+        return new com.agentplatform.llm.DefaultLLMProviderService(
+                System.getenv().getOrDefault("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+                System.getenv().getOrDefault("OLLAMA_BASE_URL", "http://host.docker.internal:11434/v1"),
+                System.getenv().getOrDefault("LITELLM_BASE_URL", "http://litellm:4000/v1"),
+                secretManager
+        );
     }
 
     @Bean

@@ -1,5 +1,6 @@
 package com.agentplatform.security.store;
 
+import com.agentplatform.security.secrets.KmsEnvelopeEncryptor;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Amazon DynamoDB Single-Table Implementation of SecurityCredentialStore.
+ * Enforces AES-256-GCM Envelope Encryption at rest for all persisted credentials.
  *
  * Single-Table Schema Pattern:
  * - Partition Key (PK): "TENANT#" + tenantId + "#AUTH"
@@ -37,19 +39,28 @@ public class DynamoSecurityStore implements SecurityCredentialStore {
 
     private final @Nullable DynamoDbClient dynamoDbClient;
     private final String tableName;
+    private final KmsEnvelopeEncryptor encryptor;
     private final Map<String, DynamoAuthItem> table = new ConcurrentHashMap<>();
 
     public DynamoSecurityStore() {
-        this(null, "agent_security_store");
+        this(null, "agent_security_store", new KmsEnvelopeEncryptor());
     }
 
     public DynamoSecurityStore(@Nullable DynamoDbClient dynamoDbClient) {
-        this(dynamoDbClient, "agent_security_store");
+        this(dynamoDbClient, "agent_security_store", new KmsEnvelopeEncryptor());
     }
 
     public DynamoSecurityStore(@Nullable DynamoDbClient dynamoDbClient, String tableName) {
+        this(dynamoDbClient, tableName, new KmsEnvelopeEncryptor());
+    }
+
+    public DynamoSecurityStore(
+            @Nullable DynamoDbClient dynamoDbClient,
+            String tableName,
+            KmsEnvelopeEncryptor encryptor) {
         this.dynamoDbClient = dynamoDbClient;
         this.tableName = tableName;
+        this.encryptor = encryptor;
     }
 
     private String buildPk(String tenantId) {
@@ -74,8 +85,21 @@ public class DynamoSecurityStore implements SecurityCredentialStore {
         String sk = buildCredSk(credential.scopeType(), credential.scopeId(), credential.serviceName());
         long ttl = credential.expiresAt() != null ? credential.expiresAt().getEpochSecond() : 0L;
 
-        table.put(tableKey(pk, sk), new DynamoAuthItem(pk, sk, "CREDENTIAL", credential, ttl));
-        log.debug("Persisted scoped credential in DynamoDB: tenant={}, service={}", credential.tenantId(), credential.serviceName());
+        // Envelope encryption of secret at rest
+        String encryptedSecret = encryptor.encrypt(credential.secretValue(), credential.tenantId());
+        CredentialRecord encryptedRecord = new CredentialRecord(
+                credential.tenantId(),
+                credential.scopeType(),
+                credential.scopeId(),
+                credential.serviceName(),
+                encryptedSecret,
+                credential.tokenType(),
+                credential.expiresAt(),
+                credential.metadata()
+        );
+
+        table.put(tableKey(pk, sk), new DynamoAuthItem(pk, sk, "CREDENTIAL", encryptedRecord, ttl));
+        log.debug("Persisted encrypted credential in DynamoDB: tenant={}, service={}", credential.tenantId(), credential.serviceName());
     }
 
     @Override
@@ -90,7 +114,18 @@ public class DynamoSecurityStore implements SecurityCredentialStore {
                 table.remove(tableKey(pk, sk));
                 return Optional.empty();
             }
-            return Optional.of(cred);
+            // Decrypt secret using tenant context AAD
+            String decryptedSecret = encryptor.decrypt(cred.secretValue(), cred.tenantId());
+            return Optional.of(new CredentialRecord(
+                    cred.tenantId(),
+                    cred.scopeType(),
+                    cred.scopeId(),
+                    cred.serviceName(),
+                    decryptedSecret,
+                    cred.tokenType(),
+                    cred.expiresAt(),
+                    cred.metadata()
+            ));
         }
         return Optional.empty();
     }

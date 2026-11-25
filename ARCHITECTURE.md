@@ -128,3 +128,27 @@ Enterprise agent deployments require declarative, config-driven event dispatchin
 
 - **Non-blocking Asynchronous Dispatch**:
   - Outbound alerts run on Java 25 `HttpClient` using `CompletableFuture.supplyAsync()` with a 5-second timeout, ensuring external network jitter or third-party API outages never degrade agent runtime throughput.
+
+---
+
+## 8. Zero-Trust Enterprise Secret Management & Envelope Encryption Subsystem
+
+To eliminate credential leakage and replace insecure process environment variable reads, the platform implements a zero-trust Secret Management architecture:
+
+- **Universal Secret Reference Scheme (`SecretUri`)**:
+  - `vault://<path>#<key>`: Resolves secret fields directly from HashiCorp Vault KV v1/v2 engines.
+  - `aws-sm://<secret-id>#<key>`: Resolves credentials from AWS Secrets Manager.
+  - `env://<VARIABLE_NAME>`: Explicit development environment variable resolver with forbidden blacklist protection (guards `PATH`, `JAVA_HOME`, `SHELL`, etc.).
+  - Bare Identifier (`ref`): Fallback resolution checking `SecurityCredentialStore` then environment.
+
+- **Pluggable `SecretProvider` SPI & In-Memory TTL Caching**:
+  - Decoupled `SecretProvider` implementations for HashiCorp Vault, AWS Secrets Manager, and OS environments.
+  - `SecretManager` caches resolved secrets with configurable TTL (default: 5 minutes) to avoid adding remote API latency to LLM generations or tool invocations.
+  - Access Audit Logging: Emits `[SECRET AUDIT]` events tracking caller tenant, protocol, and path without logging the sensitive secret value.
+
+- **NIST SP 800-38D AES-256-GCM Envelope Encryption (`KmsEnvelopeEncryptor`)**:
+  - All credentials stored in `SecurityCredentialStore` (DynamoDB Single-Table, PostgreSQL) are encrypted at rest using AES-256-GCM authenticated encryption.
+  - Generates a unique 96-bit (12-byte) random initialization vector (IV) per secret.
+  - Binds the 128-bit authentication tag to the `tenantId` via Additional Authenticated Data (AAD), mathematically preventing cross-tenant ciphertext swapping or tampering.
+  - Prefix format: `enc:v1:<base64(iv + ciphertext + tag)>` with transparent zero-downtime migration for legacy plaintext records.
+

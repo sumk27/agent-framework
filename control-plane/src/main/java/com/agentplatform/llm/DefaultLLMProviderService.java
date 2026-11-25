@@ -1,5 +1,6 @@
 package com.agentplatform.llm;
 
+import com.agentplatform.security.secrets.SecretManager;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -30,20 +31,30 @@ public class DefaultLLMProviderService implements LLMProviderService {
     private final String defaultOpenAiBaseUrl;
     private final String defaultOllamaBaseUrl;
     private final String defaultLiteLLMBaseUrl;
+    private final SecretManager secretManager;
 
     public DefaultLLMProviderService() {
         this(
             System.getenv().getOrDefault("OPENAI_BASE_URL", "https://api.openai.com/v1"),
             System.getenv().getOrDefault("OLLAMA_BASE_URL", "http://host.docker.internal:11434/v1"),
-            System.getenv().getOrDefault("LITELLM_BASE_URL", "http://litellm:4000/v1")
+            System.getenv().getOrDefault("LITELLM_BASE_URL", "http://litellm:4000/v1"),
+            new SecretManager()
         );
     }
 
     public DefaultLLMProviderService(String openAiBaseUrl, String ollamaBaseUrl) {
-        this(openAiBaseUrl, ollamaBaseUrl, "http://litellm:4000/v1");
+        this(openAiBaseUrl, ollamaBaseUrl, "http://litellm:4000/v1", new SecretManager());
     }
 
     public DefaultLLMProviderService(String openAiBaseUrl, String ollamaBaseUrl, String liteLLMBaseUrl) {
+        this(openAiBaseUrl, ollamaBaseUrl, liteLLMBaseUrl, new SecretManager());
+    }
+
+    public DefaultLLMProviderService(
+            String openAiBaseUrl,
+            String ollamaBaseUrl,
+            String liteLLMBaseUrl,
+            SecretManager secretManager) {
         this.httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
@@ -51,6 +62,7 @@ public class DefaultLLMProviderService implements LLMProviderService {
         this.defaultOpenAiBaseUrl = openAiBaseUrl.replaceAll("/+$", "");
         this.defaultOllamaBaseUrl = ollamaBaseUrl.replaceAll("/+$", "");
         this.defaultLiteLLMBaseUrl = liteLLMBaseUrl.replaceAll("/+$", "");
+        this.secretManager = secretManager;
     }
 
     @Override
@@ -569,10 +581,11 @@ public class DefaultLLMProviderService implements LLMProviderService {
         String defaultEnvVar
     ) {
         if (apiKeyRef != null && !apiKeyRef.isBlank()) {
-            String val = System.getenv(apiKeyRef);
-            if (val != null && !val.isBlank()) return val;
+            var val = secretManager.resolveSecret("default-tenant", apiKeyRef);
+            if (val.isPresent()) return val.get();
         }
-        return System.getenv(defaultEnvVar);
+        var defVal = secretManager.resolveSecret("default-tenant", "env://" + defaultEnvVar);
+        return defVal.or(() -> secretManager.resolveSecret("default-tenant", defaultEnvVar)).orElse(null);
     }
 
     private int estimateTokens(String text) {
