@@ -68,8 +68,34 @@ public record AgentSpec(
 
     @JsonProperty("memory")
     @Valid
-    MemoryConfig memory
+    MemoryConfig memory,
+
+    @JsonProperty("notifications")
+    @Valid
+    NotificationConfig notifications
 ) {
+    public AgentSpec(
+        String apiVersion,
+        String kind,
+        MetadataDef metadata,
+        @Nullable String instructions,
+        @Nullable Map<String, Object> inputSchema,
+        RBACConfig rbac,
+        Map<String, ModelClassDef> modelClasses,
+        List<StepDef> steps,
+        CacheConfig caching,
+        CompactionConfig compaction,
+        ToolCollectionDef tools,
+        VerificationConfig verification,
+        TelemetryConfig telemetry,
+        HooksConfig hooks,
+        ScheduleConfig schedule,
+        @Nullable String executionMode,
+        MemoryConfig memory
+    ) {
+        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, executionMode, memory, NotificationConfig.empty());
+    }
+
     public AgentSpec(
         String apiVersion,
         String kind,
@@ -88,7 +114,7 @@ public record AgentSpec(
         ScheduleConfig schedule,
         @Nullable String executionMode
     ) {
-        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, executionMode, MemoryConfig.disabled());
+        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, executionMode, MemoryConfig.disabled(), NotificationConfig.empty());
     }
 
     public AgentSpec(
@@ -145,6 +171,7 @@ public record AgentSpec(
         schedule = schedule == null ? ScheduleConfig.empty() : schedule;
         executionMode = (executionMode == null || executionMode.isBlank()) ? "tool_calling" : executionMode;
         memory = memory == null ? MemoryConfig.disabled() : memory;
+        notifications = notifications == null ? NotificationConfig.empty() : notifications;
     }
 
     @JsonIgnore

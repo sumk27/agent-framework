@@ -102,3 +102,18 @@ When an agent specification declares `spec.rbac.requireApprovalToDeploy: true`:
   - **Code Owner / Admin Authority**: The checker must belong to the spec's `ownerGroup` (aligned with `.github/CODEOWNERS`) or have the `platform-admin` role.
   - Upon Checker approval (`POST /v1/agents/{name}/promotions/{id}/approve`), the control plane atomically advances `prodHead`, offloads the release snapshot to S3/Kafka/ClickHouse, and begins canary traffic allocation.
   - Reviewers can also reject with a reason via `POST /v1/agents/{name}/promotions/{id}/reject`.
+
+## 7. Config-Driven Enterprise Notification Subsystem (Slack, Email, Webhooks, PagerDuty)
+
+Enterprise agent deployments require declarative, config-driven event dispatching to alert humans when intervention is necessary:
+- **Hierarchical Channel Resolution**:
+  1. *Tier 1 (Explicit Agent Spec)*: If an agent declares `spec.notifications.channels: ["sre-slack", "oncall-email"]`, notifications route directly to those registered channels.
+  2. *Tier 2 (Team Default Channel)*: If no channels are declared, notifications route to the team's designated default channel matching `spec.rbac.ownerGroup` (e.g. SRE team's `#sre-alerts` Slack channel).
+  3. *Tier 3 (Platform Default Channel)*: If no team default exists, notifications fall back to the platform-wide channel (`platform-default-webhook`), guaranteeing no alert is ever dropped.
+- **Enterprise Event Types**:
+  - `PROMOTION_REQUESTED`: Dispatches a formatted Slack Block Kit card to Code Owners with author, candidate version, branch, and deep link to review diff and sign off.
+  - `PROMOTION_APPROVED` / `PROMOTION_REJECTED`: Dispatches confirmation with reviewer identity and role.
+  - `HITL_APPROVAL_REQUIRED`: Intercepts sensitive tools (`ASK_APPROVAL`) and alerts human operators.
+  - `RUN_FAILED` & `CANARY_TRIPPED`: Alerts on-call engineering.
+- **Non-blocking Asynchronous Dispatch**:
+  - Outbound alerts run on Java 25 `HttpClient` using `CompletableFuture.supplyAsync()` with a 5-second timeout, ensuring external network jitter or third-party API outages never degrade agent runtime throughput.

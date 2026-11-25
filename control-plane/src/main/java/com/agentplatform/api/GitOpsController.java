@@ -17,6 +17,8 @@ import com.agentplatform.gitops.PromotionRequest;
 import com.agentplatform.gitops.PromotionRequest.PromotionStatus;
 import com.agentplatform.gitops.TenantGitRepoConfig;
 import com.agentplatform.gitops.TenantGitRepoRegistry;
+import com.agentplatform.notification.EnterpriseNotificationService;
+import com.agentplatform.notification.NotificationEvent;
 import com.agentplatform.lifecycle.GitOpsSyncService;
 import com.agentplatform.lifecycle.PreDeploymentHealthValidationException;
 import com.agentplatform.lifecycle.PromotionConflictException;
@@ -53,6 +55,7 @@ public class GitOpsController {
     private final @Nullable RunResultPublisher runResultPublisher;
     private final @Nullable S3ClaimCheckStore s3ClaimCheckStore;
     private final PromotionApprovalService promotionApprovalService;
+    private final @Nullable EnterpriseNotificationService notificationService;
 
     @org.springframework.beans.factory.annotation.Autowired
     public GitOpsController(
@@ -66,7 +69,8 @@ public class GitOpsController {
             @Nullable SessionRouter sessionRouter,
             @Nullable RunResultPublisher runResultPublisher,
             @Nullable S3ClaimCheckStore s3ClaimCheckStore,
-            @Nullable PromotionApprovalService promotionApprovalService) {
+            @Nullable PromotionApprovalService promotionApprovalService,
+            @Nullable EnterpriseNotificationService notificationService) {
         this.agentRepo = agentRepo;
         this.gitopsService = gitopsService;
         this.gitAgentSyncService = gitAgentSyncService;
@@ -80,6 +84,23 @@ public class GitOpsController {
         this.promotionApprovalService = promotionApprovalService != null
                 ? promotionApprovalService
                 : new PromotionApprovalService(null);
+        this.notificationService = notificationService;
+    }
+
+    public GitOpsController(
+            AgentRepository agentRepo,
+            GitOpsSyncService gitopsService,
+            GitAgentSyncService gitAgentSyncService,
+            TenantGitRepoRegistry gitRepoRegistry,
+            MultiTenantGitOpsService multiTenantGitOpsService,
+            GitPromotionAuditService gitPromotionAuditService,
+            @Nullable ClickHouseRunResultConsumer clickHouseConsumer,
+            @Nullable SessionRouter sessionRouter,
+            @Nullable RunResultPublisher runResultPublisher,
+            @Nullable S3ClaimCheckStore s3ClaimCheckStore,
+            @Nullable PromotionApprovalService promotionApprovalService) {
+        this(agentRepo, gitopsService, gitAgentSyncService, gitRepoRegistry, multiTenantGitOpsService,
+                gitPromotionAuditService, clickHouseConsumer, sessionRouter, runResultPublisher, s3ClaimCheckStore, promotionApprovalService, null);
     }
 
     public GitOpsController(
@@ -275,6 +296,21 @@ public class GitOpsController {
                         diff,
                         null);
 
+                if (notificationService != null) {
+                    NotificationEvent evt = NotificationEvent.promotionRequested(
+                            tenantId,
+                            agentName,
+                            branchName,
+                            devSpec.metadata().version(),
+                            userId,
+                            devSpec.rbac().ownerGroup(),
+                            req.id(),
+                            "/#gitops?agent=" + agentName + "&req=" + req.id(),
+                            Map.of("candidateBranch", branchName)
+                    );
+                    notificationService.notifyEvent(tenantId, devSpec, evt);
+                }
+
                 Map<String, Object> resp = new LinkedHashMap<>();
                 resp.put("status", "PENDING_APPROVAL");
                 resp.put("requestId", req.id());
@@ -333,6 +369,20 @@ public class GitOpsController {
             PromotionRequest approvedReq = promotionApprovalService.approve(
                     tenantId, agentName, requestId, checkerId, checkerGroups, comment, candidateSpec);
 
+            if (notificationService != null) {
+                NotificationEvent evt = NotificationEvent.promotionApproved(
+                        tenantId,
+                        agentName,
+                        req.candidateBranch(),
+                        candidateSpec.metadata().version(),
+                        checkerId,
+                        approvedReq.checkerRole() != null ? approvedReq.checkerRole() : "code-owner",
+                        candidateSpec.rbac() != null ? candidateSpec.rbac().ownerGroup() : null,
+                        "/#gitops?agent=" + agentName
+                );
+                notificationService.notifyEvent(tenantId, candidateSpec, evt);
+            }
+
             return executePromotionAndRecord(
                     tenantId, agentName, req.candidateBranch(), checkerId, approvedReq.checkerRole(), requestId);
         } catch (IllegalArgumentException e) {
@@ -379,6 +429,20 @@ public class GitOpsController {
 
             PromotionRequest rejected = promotionApprovalService.reject(
                     tenantId, agentName, requestId, checkerId, checkerGroups, reason, candidateSpec);
+
+            if (notificationService != null) {
+                NotificationEvent evt = NotificationEvent.promotionRejected(
+                        tenantId,
+                        agentName,
+                        req.candidateBranch(),
+                        candidateSpec.metadata().version(),
+                        checkerId,
+                        reason,
+                        candidateSpec.rbac() != null ? candidateSpec.rbac().ownerGroup() : null,
+                        "/#gitops?agent=" + agentName
+                );
+                notificationService.notifyEvent(tenantId, candidateSpec, evt);
+            }
 
             return ResponseEntity.ok(rejected);
         } catch (IllegalArgumentException e) {

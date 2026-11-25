@@ -376,6 +376,37 @@ public class Application {
     }
 
     @Bean
+    public com.agentplatform.notification.NotificationRegistry notificationRegistry(
+            ClusterConfigStore configStore,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        com.agentplatform.notification.NotificationRegistry registry =
+                new com.agentplatform.notification.NotificationRegistry(configStore, objectMapper);
+        if (registry.getChannel("default-tenant", "platform-default-webhook").isEmpty()) {
+            registry.registerChannel(new com.agentplatform.notification.NotificationChannelDef(
+                    "chan_platform_default",
+                    "platform-default-webhook",
+                    "default-tenant",
+                    com.agentplatform.notification.NotificationChannelDef.ChannelType.WEBHOOK,
+                    "http://localhost:8080/v1/notifications/sink",
+                    null,
+                    true,
+                    java.util.List.of(),
+                    java.util.Map.of(),
+                    true,
+                    java.time.Instant.now()
+            ));
+        }
+        return registry;
+    }
+
+    @Bean
+    public com.agentplatform.notification.EnterpriseNotificationService enterpriseNotificationService(
+            com.agentplatform.notification.NotificationRegistry registry,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        return new com.agentplatform.notification.EnterpriseNotificationService(registry, objectMapper);
+    }
+
+    @Bean
     public GitAgentSyncService gitAgentSyncService(
             PlatformStorage storage,
             GitOpsSyncService gitopsService,
