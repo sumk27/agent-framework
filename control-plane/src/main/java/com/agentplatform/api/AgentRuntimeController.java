@@ -200,6 +200,14 @@ public class AgentRuntimeController {
         }
 
         String cachePolicy = specOpt.map(s -> s.caching().policy()).orElse("AUTO");
+        String stepToolChoice = specOpt
+            .flatMap(s -> s.steps().stream().filter(st -> st.toolChoice() != null)
+                .map(com.agentplatform.spec.model.StepDef::toolChoice).findFirst())
+            .orElse(null);
+        Boolean stepParallel = specOpt
+            .flatMap(s -> s.steps().stream().filter(st -> st.parallelToolCalls() != null)
+                .map(com.agentplatform.spec.model.StepDef::parallelToolCalls).findFirst())
+            .orElse(Boolean.TRUE);
 
         LLMRequest baseReq = new LLMRequest(
                 userQuery, request.messages(), modelClass, resolvedSystemPrompt, temp, 1000,
@@ -208,7 +216,9 @@ public class AgentRuntimeController {
                 sessionId,
                 "default-tenant",
                 agentName,
-                cachePolicy);
+                cachePolicy,
+                stepToolChoice,
+                stepParallel);
 
         Map<String, Object> outputSchema = specOpt
                 .flatMap(s -> s.steps().stream().filter(st -> st.outputSchema() != null && !st.outputSchema().isEmpty())
@@ -230,16 +240,14 @@ public class AgentRuntimeController {
 
         // Record telemetry with prompt cache metrics
         telemetryService.recordSpan(new OpenTelemetryGenAIService.GenAISpan(
-            UUID.randomUUID().toString(), UUID.randomUUID().toString(), agentName,
-            llmResp.modelUsed(), llmResp.promptTokens(), llmResp.completionTokens(),
-            llmResp.cachedPromptTokens(),
-            llmResp.latencyMs(), llmResp.costUsd(), null,
-            Map.of(
-                "sessionId", sessionId,
-                "provider", llmResp.providerUsed(),
-                "cacheHitRatio", String.format(Locale.ROOT, "%.2f", llmResp.cacheHitRatio())
-            )
-        ));
+                UUID.randomUUID().toString(), UUID.randomUUID().toString(), agentName,
+                llmResp.modelUsed(), llmResp.promptTokens(), llmResp.completionTokens(),
+                llmResp.cachedPromptTokens(),
+                llmResp.latencyMs(), llmResp.costUsd(), null,
+                Map.of(
+                        "sessionId", sessionId,
+                        "provider", llmResp.providerUsed(),
+                        "cacheHitRatio", String.format(Locale.ROOT, "%.2f", llmResp.cacheHitRatio()))));
 
         ChatCompletionResponse response = new ChatCompletionResponse(
                 runId, "chat.completion", System.currentTimeMillis() / 1000,
@@ -370,21 +378,30 @@ public class AgentRuntimeController {
         }
 
         String cachePolicyStream = specOpt.map(s -> s.caching().policy()).orElse("AUTO");
+        String streamToolChoice = specOpt
+            .flatMap(s -> s.steps().stream().filter(st -> st.toolChoice() != null)
+                .map(com.agentplatform.spec.model.StepDef::toolChoice).findFirst())
+            .orElse(null);
+        Boolean streamParallel = specOpt
+            .flatMap(s -> s.steps().stream().filter(st -> st.parallelToolCalls() != null)
+                .map(com.agentplatform.spec.model.StepDef::parallelToolCalls).findFirst())
+            .orElse(Boolean.TRUE);
 
         LLMRequest streamReq = new LLMRequest(
-            prompt,
-            chatMessages,
-            modelClass,
-            resolvedSystemPrompt,
-            streamTemp,
-            1000,
-            toolsList.isEmpty() ? null : toolsList,
-            toolExecutor,
-            sessId,
-            "default-tenant",
-            agentName,
-            cachePolicyStream
-        );
+                prompt,
+                chatMessages,
+                modelClass,
+                resolvedSystemPrompt,
+                streamTemp,
+                1000,
+                toolsList.isEmpty() ? null : toolsList,
+                toolExecutor,
+                sessId,
+                "default-tenant",
+                agentName,
+                cachePolicyStream,
+                streamToolChoice,
+                streamParallel);
 
         llmService.stream(
                 streamReq,
@@ -445,26 +462,28 @@ public class AgentRuntimeController {
         // Expose read_scratch tool for paging spilled virtualized tool outputs
         boolean hasReadScratch = toolsList.stream().anyMatch(t -> {
             Object fn = t.get("function");
-            if (fn instanceof Map<?, ?> m) return "read_scratch".equals(m.get("name"));
+            if (fn instanceof Map<?, ?> m)
+                return "read_scratch".equals(m.get("name"));
             return "read_scratch".equals(t.get("name"));
         });
         if (!hasReadScratch) {
             toolsList.add(Map.of(
-                "type", "function",
-                "function", Map.of(
-                    "name", "read_scratch",
-                    "description", "Reads a paged line slice of an oversized tool output that was spilled to scratch storage.",
-                    "parameters", Map.of(
-                        "type", "object",
-                        "properties", Map.of(
-                            "scratch_ref", Map.of("type", "string", "description", "The scratch:// storage URI"),
-                            "offset", Map.of("type", "integer", "description", "Starting line index (0-based)"),
-                            "limit", Map.of("type", "integer", "description", "Maximum lines to read (default 50)")
-                        ),
-                        "required", List.of("scratch_ref")
-                    )
-                )
-            ));
+                    "type", "function",
+                    "function", Map.of(
+                            "name", "read_scratch",
+                            "description",
+                            "Reads a paged line slice of an oversized tool output that was spilled to scratch storage.",
+                            "parameters", Map.of(
+                                    "type", "object",
+                                    "properties", Map.of(
+                                            "scratch_ref",
+                                            Map.of("type", "string", "description", "The scratch:// storage URI"),
+                                            "offset",
+                                            Map.of("type", "integer", "description", "Starting line index (0-based)"),
+                                            "limit",
+                                            Map.of("type", "integer", "description",
+                                                    "Maximum lines to read (default 50)")),
+                                    "required", List.of("scratch_ref")))));
         }
         return toolsList;
     }
@@ -499,7 +518,8 @@ public class AgentRuntimeController {
             baseInstructions = "You are " + agentName + ", an enterprise AI assistant.";
         }
 
-        // Anchor preservation: pin immutable safety constraints outside summarization block
+        // Anchor preservation: pin immutable safety constraints outside summarization
+        // block
         if (specOpt.isPresent() && !specOpt.get().compaction().immutableAnchors().isEmpty()) {
             StringBuilder anchors = new StringBuilder("\n\n[IMMUTABLE SAFETY CONSTRAINTS & ANCHORS]:\n");
             for (String anchor : specOpt.get().compaction().immutableAnchors()) {

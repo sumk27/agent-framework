@@ -50,7 +50,15 @@ public record StepDef(
 
     @JsonProperty("branchRoutes")
     @Nullable
-    Map<String, String> branchRoutes
+    Map<String, String> branchRoutes,
+
+    @JsonProperty("toolChoice")
+    @Nullable
+    String toolChoice,
+
+    @JsonProperty("parallelToolCalls")
+    @Nullable
+    Boolean parallelToolCalls
 ) {
     public StepDef(
         String id,
@@ -59,7 +67,7 @@ public record StepDef(
         List<String> tools,
         int timeoutSeconds
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -71,7 +79,7 @@ public record StepDef(
         @Nullable Map<String, Object> outputSchema,
         @Nullable String next
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, null, null, null, null, null);
     }
 
     public StepDef(
@@ -84,7 +92,22 @@ public record StepDef(
         @Nullable String next,
         @Nullable Double temperature
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, null, null, null, null);
+    }
+
+    public StepDef(
+        String id,
+        String modelClass,
+        @Nullable String systemPrompt,
+        List<String> tools,
+        int timeoutSeconds,
+        @Nullable Map<String, Object> outputSchema,
+        @Nullable String next,
+        @Nullable Double temperature,
+        @Nullable String directTool,
+        @Nullable Map<String, String> branchRoutes
+    ) {
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, null, null);
     }
 
     public StepDef {
@@ -92,5 +115,6 @@ public record StepDef(
         timeoutSeconds = timeoutSeconds <= 0 ? 60 : timeoutSeconds;
         outputSchema = outputSchema == null ? null : Map.copyOf(outputSchema);
         branchRoutes = branchRoutes == null ? null : Map.copyOf(branchRoutes);
+        parallelToolCalls = parallelToolCalls == null ? Boolean.TRUE : parallelToolCalls;
     }
 }

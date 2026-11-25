@@ -238,6 +238,135 @@ public class DefaultLLMProviderService implements LLMProviderService {
         return sorted;
     }
 
+    public Object buildToolChoice(
+        @org.jspecify.annotations.Nullable String toolChoice,
+        String provider
+    ) {
+        String prov = provider.toLowerCase(Locale.ROOT);
+        boolean isAnthropic = prov.contains("anthropic") || prov.contains("claude");
+        boolean isGemini = prov.contains("gemini");
+
+        if (toolChoice == null || toolChoice.isBlank()) {
+            if (isAnthropic) return Map.of("type", "auto");
+            if (isGemini) return Map.of("mode", "AUTO");
+            return "auto";
+        }
+
+        String normalized = toolChoice.trim().toLowerCase(Locale.ROOT);
+
+        if ("auto".equals(normalized)) {
+            if (isAnthropic) return Map.of("type", "auto");
+            if (isGemini) return Map.of("mode", "AUTO");
+            return "auto";
+        } else if ("required".equals(normalized) || "any".equals(normalized)) {
+            if (isAnthropic) return Map.of("type", "any");
+            if (isGemini) return Map.of("mode", "ANY");
+            return "required";
+        } else if ("none".equals(normalized)) {
+            if (isAnthropic) return Map.of("type", "none");
+            if (isGemini) return Map.of("mode", "NONE");
+            return "none";
+        } else {
+            // Named specific tool (e.g. "extract_order_info")
+            String toolName = toolChoice.trim();
+            if (isAnthropic) {
+                return Map.of("type", "tool", "name", toolName);
+            } else if (isGemini) {
+                return Map.of("mode", "ANY", "allowed_function_names", List.of(toolName));
+            } else {
+                return Map.of("type", "function", "function", Map.of("name", toolName));
+            }
+        }
+    }
+
+    public record ToolExecutionResult(
+        String callId,
+        String fnName,
+        String rawArgs,
+        String output,
+        long latencyMs,
+        boolean isError
+    ) {}
+
+    private String formatStructuredToolError(String toolName, @org.jspecify.annotations.Nullable String message) {
+        String msg = message != null ? message : "Unknown tool execution failure";
+        try {
+            return objectMapper.writeValueAsString(Map.of(
+                "status", "error",
+                "error_code", "TOOL_EXECUTION_FAILURE",
+                "tool", toolName,
+                "message", msg,
+                "recoverable", true,
+                "hint", "Review function parameters against schema and retry with corrected arguments."
+            ));
+        } catch (Exception ex) {
+            return "{\"status\":\"error\",\"tool\":\"" + toolName + "\",\"message\":\"" + msg + "\",\"recoverable\":true}";
+        }
+    }
+
+    private ToolExecutionResult executeSingleTool(
+        String callId,
+        String fnName,
+        String rawArgs,
+        java.util.function.BiFunction<String, Map<String, Object>, String> executor,
+        @org.jspecify.annotations.Nullable Consumer<String> onToken
+    ) {
+        Map<String, Object> argsMap = parseToolArguments(rawArgs);
+
+        if (onToken != null) {
+            onToken.accept("\n\n⚙️ *[tool_start]* Invoking `" + fnName + "` with arguments:\n```json\n" + rawArgs + "\n```\n");
+        }
+
+        long start = System.currentTimeMillis();
+        String toolOutput;
+        boolean isError = false;
+        try {
+            log.info("Executing tool call: {} with args: {}", fnName, argsMap);
+            toolOutput = executor.apply(fnName, argsMap);
+            if (toolOutput == null) toolOutput = "{}";
+        } catch (Exception e) {
+            isError = true;
+            log.warn("Tool execution failed for {}: {}", fnName, e.getMessage());
+            toolOutput = formatStructuredToolError(fnName, e.getMessage());
+        }
+        long duration = System.currentTimeMillis() - start;
+
+        if (onToken != null) {
+            String icon = isError ? "❌ *[tool_error]*" : "✅ *[tool_complete]*";
+            onToken.accept(icon + " `" + fnName + "` finished in " + duration + "ms\n```json\n" + toolOutput + "\n```\n\n");
+        }
+
+        return new ToolExecutionResult(callId, fnName, rawArgs, toolOutput, duration, isError);
+    }
+
+    List<ToolExecutionResult> executeToolCallsConcurrently(
+        List<LLMResponse.ToolCall> calls,
+        java.util.function.BiFunction<String, Map<String, Object>, String> executor,
+        boolean parallel,
+        @org.jspecify.annotations.Nullable Consumer<String> onToken
+    ) {
+        if (calls.size() <= 1 || !parallel) {
+            List<ToolExecutionResult> results = new ArrayList<>();
+            for (var tc : calls) {
+                results.add(executeSingleTool(tc.id(), tc.functionName(), tc.argumentsJson(), executor, onToken));
+            }
+            return results;
+        }
+
+        try (var vExecutor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            List<java.util.concurrent.CompletableFuture<ToolExecutionResult>> futures = calls.stream()
+                .map(tc -> java.util.concurrent.CompletableFuture.supplyAsync(
+                    () -> executeSingleTool(tc.id(), tc.functionName(), tc.argumentsJson(), executor, onToken),
+                    vExecutor
+                ))
+                .toList();
+
+            return futures.stream()
+                .map(java.util.concurrent.CompletableFuture::join)
+                .toList();
+        }
+    }
+
     private LLMResponse callOpenAiCompatible(
         LLMRequest request,
         String baseUrl,
@@ -279,7 +408,10 @@ public class DefaultLLMProviderService implements LLMProviderService {
         );
         if (!canonicalTools.isEmpty()) {
             body.put("tools", canonicalTools);
-            body.put("tool_choice", "auto");
+            body.put("tool_choice", buildToolChoice(request.toolChoice(), request.modelClass().provider()));
+            if (request.parallelToolCalls() != null) {
+                body.put("parallel_tool_calls", request.parallelToolCalls());
+            }
         }
 
         List<Map<String, Object>> messages = new ArrayList<>();
@@ -358,17 +490,16 @@ public class DefaultLLMProviderService implements LLMProviderService {
             }
 
             if (!toolCalls.isEmpty() && request.toolExecutor() != null) {
+                boolean parallel = !Boolean.FALSE.equals(request.parallelToolCalls());
+                List<ToolExecutionResult> results = executeToolCallsConcurrently(toolCalls, request.toolExecutor(), parallel, null);
+
                 List<Map<String, Object>> tcPayload = new ArrayList<>();
-                List<Map<String, String>> toolResponses = new ArrayList<>();
-                for (var tc : toolCalls) {
-                    Map<String, Object> argsMap = parseToolArguments(tc.argumentsJson());
-                    String toolOutput = request.toolExecutor().apply(tc.functionName(), argsMap);
+                for (var r : results) {
                     tcPayload.add(Map.of(
-                        "id", tc.id(),
+                        "id", r.callId(),
                         "type", "function",
-                        "function", Map.of("name", tc.functionName(), "arguments", tc.argumentsJson())
+                        "function", Map.of("name", r.fnName(), "arguments", r.rawArgs())
                     ));
-                    toolResponses.add(Map.of("id", tc.id(), "output", toolOutput));
                 }
 
                 Map<String, Object> assistantMsg = new LinkedHashMap<>();
@@ -377,11 +508,11 @@ public class DefaultLLMProviderService implements LLMProviderService {
                 assistantMsg.put("tool_calls", tcPayload);
                 messages.add(assistantMsg);
 
-                for (var tr : toolResponses) {
+                for (var r : results) {
                     Map<String, Object> toolMsg = new LinkedHashMap<>();
                     toolMsg.put("role", "tool");
-                    toolMsg.put("tool_call_id", tr.get("id"));
-                    toolMsg.put("content", tr.get("output"));
+                    toolMsg.put("tool_call_id", r.callId());
+                    toolMsg.put("content", r.output());
                     messages.add(toolMsg);
                 }
 
@@ -482,7 +613,10 @@ public class DefaultLLMProviderService implements LLMProviderService {
                 checkBody.put("messages", messages);
                 checkBody.put("stream", false);
                 checkBody.put("tools", canonicalTools);
-                checkBody.put("tool_choice", "auto");
+                checkBody.put("tool_choice", buildToolChoice(request.toolChoice(), request.modelClass().provider()));
+                if (request.parallelToolCalls() != null) {
+                    checkBody.put("parallel_tool_calls", request.parallelToolCalls());
+                }
                 if (request.temperature() >= 0) {
                     checkBody.put("temperature", request.temperature());
                 }
@@ -508,30 +642,23 @@ public class DefaultLLMProviderService implements LLMProviderService {
                     JsonNode toolCallsNode = messageNode.path("tool_calls");
 
                     if (toolCallsNode.isArray() && !toolCallsNode.isEmpty()) {
-                        List<Map<String, Object>> tcPayload = new ArrayList<>();
-                        List<Map<String, String>> toolResponses = new ArrayList<>();
-
+                        List<LLMResponse.ToolCall> calls = new ArrayList<>();
                         for (JsonNode tc : toolCallsNode) {
                             String callId = tc.path("id").asText("call_" + UUID.randomUUID().toString().substring(0, 8));
                             String fnName = tc.path("function").path("name").asText("");
                             String rawArgs = tc.path("function").path("arguments").asText("{}");
+                            calls.add(new LLMResponse.ToolCall(callId, fnName, rawArgs));
+                        }
 
-                            Map<String, Object> argsMap = parseToolArguments(rawArgs);
-                            log.info("Executing tool call: {} with args: {}", fnName, argsMap);
-                            String toolOutput = request.toolExecutor().apply(fnName, argsMap);
+                        boolean parallel = !Boolean.FALSE.equals(request.parallelToolCalls());
+                        List<ToolExecutionResult> results = executeToolCallsConcurrently(calls, request.toolExecutor(), parallel, onToken);
 
+                        List<Map<String, Object>> tcPayload = new ArrayList<>();
+                        for (var r : results) {
                             tcPayload.add(Map.of(
-                                "id", callId,
+                                "id", r.callId(),
                                 "type", "function",
-                                "function", Map.of("name", fnName, "arguments", rawArgs)
-                            ));
-
-                            // Output tool card to SSE stream
-                            onToken.accept("\n\n⚡ *Executing tool: " + fnName + "*\n```json\n" + toolOutput + "\n```\n\n");
-
-                            toolResponses.add(Map.of(
-                                "callId", callId,
-                                "output", toolOutput
+                                "function", Map.of("name", r.fnName(), "arguments", r.rawArgs())
                             ));
                         }
 
@@ -543,11 +670,11 @@ public class DefaultLLMProviderService implements LLMProviderService {
                         messages.add(assistantMsg);
 
                         // Append tool output messages
-                        for (var tr : toolResponses) {
+                        for (var r : results) {
                             Map<String, Object> toolMsg = new LinkedHashMap<>();
                             toolMsg.put("role", "tool");
-                            toolMsg.put("tool_call_id", tr.get("callId"));
-                            toolMsg.put("content", tr.get("output"));
+                            toolMsg.put("tool_call_id", r.callId());
+                            toolMsg.put("content", r.output());
                             messages.add(toolMsg);
                         }
 

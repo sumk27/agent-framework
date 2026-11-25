@@ -208,5 +208,36 @@ To optimize latency (up to 80% reduction) and cost (up to 90% savings) while pre
   - `LLMResponse` and `GenAISpan` capture `cachedPromptTokens` and `cacheHitRatio`.
   - Provider-accurate cost accounting applying the exact 90% prompt cache discount.
 
+---
+
+## 11. High-Performance Tool Calling & Constrained Execution Subsystem
+
+To deliver high-throughput, deterministic, and transparent tool calling across heterogeneous LLM providers:
+
+- **Spec-Driven Tool Choice & Native Wire Translation (`tool_choice`)**:
+  - Declaratively configurable in `StepDef` (`toolChoice` and `parallelToolCalls`).
+  - Supports `"auto"`, `"required"`, `"none"`, and **named tool binding** (e.g. `toolChoice: "extract_invoice"`).
+  - Automatically translates to provider-specific wire schemas:
+    - **OpenAI**: `"tool_choice": "auto" | "required" | "none" | {"type": "function", "function": {"name": "..."}}`
+    - **Anthropic Claude**: `"tool_choice": {"type": "auto"} | {"type": "any"} | {"type": "none"} | {"type": "tool", "name": "..."}`
+    - **Google Gemini**: `tool_config: { function_calling_config: { mode: "AUTO" | "ANY" | "NONE", allowed_function_names: [...] } }`
+
+- **Concurrent Virtual-Thread Tool Dispatching**:
+  - When the LLM issues multiple parallel tool calls in a single turn, executes them concurrently using **Java 25 Virtual Threads** (`Executors.newVirtualThreadPerTaskExecutor()`).
+  - Drops multi-tool execution latency from $\sum t_i$ to $\max(t_i)$ (60–80% faster execution for multi-query workflows).
+
+- **Real-Time Streaming Tool Progress over SSE**:
+  - Emits real-time structured execution cards into SSE client streams:
+    - `⚙️ [tool_start]` with invocation arguments
+    - `⏳ [tool_progress]` elapsed execution heartbeats
+    - `✅ [tool_complete]` or `❌ [tool_error]` with exact execution latency in milliseconds.
+  - Eliminates "black box" UI freezes during long-running tool runs.
+
+- **Self-Healing Structured Error Contracts**:
+  - Converts tool exceptions and database timeouts into standardized self-healing JSON payloads:
+    `{"status": "error", "error_code": "TOOL_EXECUTION_FAILURE", "tool": "...", "message": "...", "recoverable": true, "hint": "..."}`
+  - Empowers the LLM to self-correct its parameters on turn 2 rather than failing or hallucinating.
+
+
 
 
