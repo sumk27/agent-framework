@@ -103,17 +103,28 @@ When an agent specification declares `spec.rbac.requireApprovalToDeploy: true`:
   - Upon Checker approval (`POST /v1/agents/{name}/promotions/{id}/approve`), the control plane atomically advances `prodHead`, offloads the release snapshot to S3/Kafka/ClickHouse, and begins canary traffic allocation.
   - Reviewers can also reject with a reason via `POST /v1/agents/{name}/promotions/{id}/reject`.
 
-## 7. Config-Driven Enterprise Notification Subsystem (Slack, Email, Webhooks, PagerDuty)
+## 7. Config-Driven Enterprise Notification Subsystem (Pluggable Implementor SPI)
 
-Enterprise agent deployments require declarative, config-driven event dispatching to alert humans when intervention is necessary:
+Enterprise agent deployments require declarative, config-driven event dispatching to alert humans when intervention is necessary. Rather than coupling to any single vendor, the platform uses a pluggable **Implementor Provider SPI** (`NotificationChannelProvider`):
+
+- **Pluggable Implementor Providers**:
+  - **Microsoft Teams (`TEAMS`)**: Formats Microsoft Teams Adaptive Cards (version 1.4) featuring fact sets (Agent, Branch, Version, Initiator, Team), formatted Markdown summary, and interactive `Action.OpenUrl` buttons to review and sign off.
+  - **Slack (`SLACK`)**: Formats rich Slack Block Kit cards with interactive review links, author tags, and diff indicators.
+  - **Enterprise Email (`EMAIL`)**: Dispatches responsive HTML emails (with inline CSS and corporate formatting) and plaintext fallbacks to HTTP Email Gateways (SendGrid, AWS SES, Mailgun, internal enterprise mail services) or direct team mailboxes.
+  - **Generic Webhooks (`WEBHOOK`)**: Delivers structured JSON audit payloads to arbitrary enterprise HTTP endpoints with custom headers (Bearer tokens, HMAC signatures).
+  - **PagerDuty (`PAGERDUTY`)**: Sends high-severity incidents to PagerDuty Events API v2 for on-call escalation.
+  - **Custom Implementors (`CUSTOM`)**: Developers can plug in any custom channel provider (Discord, Telegram, internal SMS/message bus) simply by implementing `NotificationChannelProvider` and registering it with the platform.
+
 - **Hierarchical Channel Resolution**:
-  1. *Tier 1 (Explicit Agent Spec)*: If an agent declares `spec.notifications.channels: ["sre-slack", "oncall-email"]`, notifications route directly to those registered channels.
-  2. *Tier 2 (Team Default Channel)*: If no channels are declared, notifications route to the team's designated default channel matching `spec.rbac.ownerGroup` (e.g. SRE team's `#sre-alerts` Slack channel).
+  1. *Tier 1 (Explicit Agent Spec)*: If an agent declares `spec.notifications.channels: ["sre-teams", "sre-email"]`, notifications route directly to those registered channels.
+  2. *Tier 2 (Team Default Channel)*: If no channels are declared, notifications route to the team's designated default channel matching `spec.rbac.ownerGroup` (e.g. SRE team's Microsoft Teams webhook or email list).
   3. *Tier 3 (Platform Default Channel)*: If no team default exists, notifications fall back to the platform-wide channel (`platform-default-webhook`), guaranteeing no alert is ever dropped.
+
 - **Enterprise Event Types**:
-  - `PROMOTION_REQUESTED`: Dispatches a formatted Slack Block Kit card to Code Owners with author, candidate version, branch, and deep link to review diff and sign off.
+  - `PROMOTION_REQUESTED`: Dispatches a formatted card to Code Owners with author, candidate version, branch, and deep link to review diff and sign off.
   - `PROMOTION_APPROVED` / `PROMOTION_REJECTED`: Dispatches confirmation with reviewer identity and role.
   - `HITL_APPROVAL_REQUIRED`: Intercepts sensitive tools (`ASK_APPROVAL`) and alerts human operators.
   - `RUN_FAILED` & `CANARY_TRIPPED`: Alerts on-call engineering.
+
 - **Non-blocking Asynchronous Dispatch**:
   - Outbound alerts run on Java 25 `HttpClient` using `CompletableFuture.supplyAsync()` with a 5-second timeout, ensuring external network jitter or third-party API outages never degrade agent runtime throughput.

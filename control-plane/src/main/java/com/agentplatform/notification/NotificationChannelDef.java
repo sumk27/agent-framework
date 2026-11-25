@@ -10,8 +10,8 @@ import java.util.Map;
 
 /**
  * Enterprise Config-Driven Notifier Channel Definition.
- * Allows teams to register webhook endpoints, Slack channels, email lists, or PagerDuty services
- * and designate team or platform-wide defaults.
+ * Allows teams to register webhook endpoints, Slack channels, Microsoft Teams webhooks,
+ * email lists, PagerDuty services, or custom notification implementors.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record NotificationChannelDef(
@@ -29,9 +29,11 @@ public record NotificationChannelDef(
 ) {
     public enum ChannelType {
         SLACK,
+        TEAMS,
         EMAIL,
         WEBHOOK,
-        PAGERDUTY
+        PAGERDUTY,
+        CUSTOM
     }
 
     public NotificationChannelDef {
@@ -56,6 +58,32 @@ public record NotificationChannelDef(
                 subscribedEvents, Map.of(), true, Instant.now());
     }
 
+    public static NotificationChannelDef teams(
+            String id,
+            String name,
+            String tenantId,
+            String webhookUrl,
+            @Nullable String ownerGroup,
+            boolean isDefault,
+            List<String> subscribedEvents) {
+        return new NotificationChannelDef(
+                id, name, tenantId, ChannelType.TEAMS, webhookUrl, ownerGroup, isDefault,
+                subscribedEvents, Map.of(), true, Instant.now());
+    }
+
+    public static NotificationChannelDef email(
+            String id,
+            String name,
+            String tenantId,
+            String emailOrEndpoint,
+            @Nullable String ownerGroup,
+            boolean isDefault,
+            List<String> subscribedEvents) {
+        return new NotificationChannelDef(
+                id, name, tenantId, ChannelType.EMAIL, emailOrEndpoint, ownerGroup, isDefault,
+                subscribedEvents, Map.of(), true, Instant.now());
+    }
+
     public static NotificationChannelDef webhook(
             String id,
             String name,
@@ -67,5 +95,18 @@ public record NotificationChannelDef(
         return new NotificationChannelDef(
                 id, name, tenantId, ChannelType.WEBHOOK, targetUrl, ownerGroup, isDefault,
                 List.of(), headers, true, Instant.now());
+    }
+
+    public static NotificationChannelDef pagerduty(
+            String id,
+            String name,
+            String tenantId,
+            String routingKey,
+            @Nullable String ownerGroup,
+            boolean isDefault,
+            List<String> subscribedEvents) {
+        return new NotificationChannelDef(
+                id, name, tenantId, ChannelType.PAGERDUTY, routingKey, ownerGroup, isDefault,
+                subscribedEvents, Map.of(), true, Instant.now());
     }
 }

@@ -36,6 +36,8 @@ import {
   AuthResponse,
   AuthorizationUrlResponse,
   TokenExchangeRequest,
+  NotificationChannelDef,
+  NotificationTestResponse,
 } from './types';
 import { AgentDefinition } from './agents';
 
@@ -950,6 +952,67 @@ export class ApiClient {
     if (!res.ok) {
       const err = await res.text();
       throw new Error(`Failed to update user status: ${err}`);
+    }
+    return res.json();
+  }
+
+  // -----------------------------------------------------------------------
+  // Enterprise Notification Channels
+  // -----------------------------------------------------------------------
+
+  static async listNotificationChannels(tenantId = 'default-tenant'): Promise<NotificationChannelDef[]> {
+    const res = await fetch(`${BASE_URL}/v1/notifications/channels?tenantId=${encodeURIComponent(tenantId)}`, {
+      headers: ApiClient.getAuthHeaders(),
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to list notification channels (${res.status}): ${err}`);
+    }
+    return res.json();
+  }
+
+  static async registerNotificationChannel(channel: Partial<NotificationChannelDef>): Promise<NotificationChannelDef> {
+    const res = await fetch(`${BASE_URL}/v1/notifications/channels`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...ApiClient.getAuthHeaders(),
+      },
+      body: JSON.stringify(channel),
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to register notification channel (${res.status}): ${err}`);
+    }
+    return res.json();
+  }
+
+  static async deleteNotificationChannel(name: string, tenantId = 'default-tenant'): Promise<{ status: string; deleted: string }> {
+    const res = await fetch(
+      `${BASE_URL}/v1/notifications/channels/${encodeURIComponent(name)}?tenantId=${encodeURIComponent(tenantId)}`,
+      {
+        method: 'DELETE',
+        headers: ApiClient.getAuthHeaders(),
+      }
+    );
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to delete notification channel (${res.status}): ${err}`);
+    }
+    return res.json();
+  }
+
+  static async testNotificationChannel(name: string, tenantId = 'default-tenant'): Promise<NotificationTestResponse> {
+    const res = await fetch(
+      `${BASE_URL}/v1/notifications/channels/${encodeURIComponent(name)}/test?tenantId=${encodeURIComponent(tenantId)}`,
+      {
+        method: 'POST',
+        headers: ApiClient.getAuthHeaders(),
+      }
+    );
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to test notification channel (${res.status}): ${err}`);
     }
     return res.json();
   }

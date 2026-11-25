@@ -402,8 +402,8 @@ public class Application {
     @Bean
     public com.agentplatform.notification.EnterpriseNotificationService enterpriseNotificationService(
             com.agentplatform.notification.NotificationRegistry registry,
-            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
-        return new com.agentplatform.notification.EnterpriseNotificationService(registry, objectMapper);
+            java.util.List<com.agentplatform.notification.NotificationChannelProvider> providers) {
+        return new com.agentplatform.notification.EnterpriseNotificationService(registry, providers);
     }
 
     @Bean

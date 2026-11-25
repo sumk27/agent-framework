@@ -66,7 +66,34 @@ class NotificationApiControllerTest {
         ResponseEntity<?> testResp = controller.testChannel("sre-slack", "default-tenant");
         assertThat(testResp.getStatusCode()).isEqualTo(HttpStatus.OK);
 
-        // 5. Delete channel
+        // 5. Register Teams and Email channels
+        var teamsReq = new NotificationApiController.ChannelRegistrationRequest(
+                "sre-teams",
+                NotificationChannelDef.ChannelType.TEAMS,
+                "https://outlook.office.com/webhook/test-teams",
+                "sre-team",
+                false,
+                List.of("PROMOTION_APPROVED"),
+                Map.of(),
+                true
+        );
+        var emailReq = new NotificationApiController.ChannelRegistrationRequest(
+                "sre-email",
+                NotificationChannelDef.ChannelType.EMAIL,
+                "sre-team@company.internal",
+                "sre-team",
+                false,
+                List.of(),
+                Map.of(),
+                true
+        );
+        controller.registerChannel("default-tenant", teamsReq);
+        controller.registerChannel("default-tenant", emailReq);
+
+        ResponseEntity<List<NotificationChannelDef>> multiList = controller.listChannels("default-tenant");
+        assertThat(multiList.getBody()).hasSize(3);
+
+        // 6. Delete channel
         ResponseEntity<?> delResp = controller.deleteChannel("sre-slack", "default-tenant");
         assertThat(delResp.getStatusCode()).isEqualTo(HttpStatus.OK);
 

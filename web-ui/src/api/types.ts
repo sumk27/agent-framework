@@ -503,5 +503,32 @@ export interface TokenExchangeRequest {
   tenantId?: string;
 }
 
+// =========================================================================
+// Enterprise Notification Types
+// =========================================================================
+
+export type NotificationChannelType = 'SLACK' | 'TEAMS' | 'EMAIL' | 'WEBHOOK' | 'PAGERDUTY' | 'CUSTOM';
+
+export interface NotificationChannelDef {
+  id: string;
+  name: string;
+  tenantId: string;
+  type: NotificationChannelType;
+  endpoint: string;
+  ownerGroup?: string | null;
+  isDefault: boolean;
+  subscribedEvents: string[];
+  headers?: Record<string, string>;
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface NotificationTestResponse {
+  channel: string;
+  success: boolean;
+  status: string;
+  message: string;
+}
+
 
 
