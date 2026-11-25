@@ -268,12 +268,14 @@ public class Application {
 
     @Bean
     public com.agentplatform.llm.LLMProviderService llmProviderService(
-            com.agentplatform.security.secrets.SecretManager secretManager) {
+            com.agentplatform.security.secrets.SecretManager secretManager,
+            com.agentplatform.llm.cache.CacheGovernor cacheGovernor) {
         return new com.agentplatform.llm.DefaultLLMProviderService(
                 System.getenv().getOrDefault("OPENAI_BASE_URL", "https://api.openai.com/v1"),
                 System.getenv().getOrDefault("OLLAMA_BASE_URL", "http://host.docker.internal:11434/v1"),
                 System.getenv().getOrDefault("LITELLM_BASE_URL", "http://litellm:4000/v1"),
-                secretManager
+                secretManager,
+                cacheGovernor
         );
     }
 

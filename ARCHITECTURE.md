@@ -173,4 +173,34 @@ To protect compute nodes from Server-Side Request Forgery (SSRF), cloud metadata
   - Enforces CPU execution time limits (`RLIMIT_CPU`) and file generation ceilings (`RLIMIT_FSIZE` capped at 50MB) via `preexec_fn` during subprocess test runs and tool execution.
   - Platform-adaptive memory governance preventing virtual memory exhaustion attacks while maintaining macOS and Linux cross-platform stability.
 
+---
+
+## 10. Autonomous Hierarchical Prompt Caching & Context Compaction Subsystem
+
+To optimize latency (up to 80% reduction) and cost (up to 90% savings) while preventing context overflow and "Telephone Game" constraint erosion:
+
+- **Hierarchical 3-Tier Rule Cascade (`PromptCacheRuleResolver`)**:
+  - `GlobalDefault` $\oplus$ `ProviderDefaults[provider]` $\oplus$ `ModelOverrides[model]`.
+  - Maps model-specific token minimums (e.g. 1024 for Claude Sonnet / OpenAI, 2048 for Claude Opus, 32768 for Gemini Pro), ephemeral TTLs, header schemas, and read discount multipliers.
+  - 100% config-driven via `application.yml` and Kubernetes ConfigMaps—zero code deployments needed when LLM providers update prices or token floors.
+
+- **O(1) Sliding-Window Counter & Cache Governor (`CacheGovernor`)**:
+  - Replaces memory-heavy $O(N)$ sorted-set logs with constant-space (~32 bytes) weighted approximation rate counting.
+  - Evaluates burst frequency ($\Delta t < 5\text{m}$) and session presence (`sessionId`), preventing cache write penalties (+25%) on cold single-shot cron runs while automatically activating prompt caching during interactive sessions and traffic bursts.
+
+- **Deterministic Prefix Stability & Canonical Tool Ordering**:
+  - Enforces alphabetical canonical sorting of tool schemas by `name` before JSON serialization, preventing cache invalidation from Java `HashMap` nondeterminism.
+  - Binds Breakpoint #1 to immutable system instructions and Breakpoint #2 to the final tool in the catalog. Dynamic session variables are partitioned into user context preambles.
+
+- **Anchor-Protected Context Compactor (`ContextCompactor`)**:
+  - Automatically compacts conversation turns when history exceeds `maxTurns` or token budgets.
+  - Preserves `immutableAnchors` declared in `CompactionConfig` in an untouchable system block outside summarization.
+  - Provides a fail-safe rule-based extractive fallback if summarizer models time out.
+  - Automatically prunes bulky historical tool payloads (>2048 chars) with head/tail line offsets and `read_scratch` paging.
+
+- **FinOps & OpenTelemetry Observability**:
+  - `LLMResponse` and `GenAISpan` capture `cachedPromptTokens` and `cacheHitRatio`.
+  - Provider-accurate cost accounting applying the exact 90% prompt cache discount.
+
+
 

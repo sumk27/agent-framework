@@ -13,15 +13,23 @@ public record CacheConfig(
     int ttlSeconds,
     
     @JsonProperty("similarityThreshold")
-    double similarityThreshold
+    double similarityThreshold,
+
+    @JsonProperty("policy")
+    String policy
 ) {
     public CacheConfig {
         strategy = (strategy == null || strategy.isBlank()) ? "exact_prefix" : strategy.toLowerCase();
-        ttlSeconds = ttlSeconds <= 0 ? 3600 : ttlSeconds;
+        ttlSeconds = ttlSeconds <= 0 ? 300 : ttlSeconds;
         similarityThreshold = similarityThreshold <= 0.0 ? 0.92 : similarityThreshold;
+        policy = (policy == null || policy.isBlank()) ? "AUTO" : policy.toUpperCase();
+    }
+
+    public CacheConfig(boolean enabled, String strategy, int ttlSeconds, double similarityThreshold) {
+        this(enabled, strategy, ttlSeconds, similarityThreshold, "AUTO");
     }
 
     public static CacheConfig defaultDisabled() {
-        return new CacheConfig(false, "exact_prefix", 3600, 0.92);
+        return new CacheConfig(false, "exact_prefix", 300, 0.92, "AUTO");
     }
 }

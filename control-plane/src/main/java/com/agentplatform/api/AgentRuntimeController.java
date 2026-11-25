@@ -222,12 +222,17 @@ public class AgentRuntimeController {
         String responseText = "Agent [" + agentName + "@v" + pinnedVersion + "]: " + llmResp.content();
         String runId = "run_" + UUID.randomUUID().toString().substring(0, 8);
 
-        // Record telemetry
+        // Record telemetry with prompt cache metrics
         telemetryService.recordSpan(new OpenTelemetryGenAIService.GenAISpan(
             UUID.randomUUID().toString(), UUID.randomUUID().toString(), agentName,
             llmResp.modelUsed(), llmResp.promptTokens(), llmResp.completionTokens(),
+            llmResp.cachedPromptTokens(),
             llmResp.latencyMs(), llmResp.costUsd(), null,
-            Map.of("sessionId", sessionId, "provider", llmResp.providerUsed())
+            Map.of(
+                "sessionId", sessionId,
+                "provider", llmResp.providerUsed(),
+                "cacheHitRatio", String.format(Locale.ROOT, "%.2f", llmResp.cacheHitRatio())
+            )
         ));
 
         ChatCompletionResponse response = new ChatCompletionResponse(
@@ -356,6 +361,8 @@ public class AgentRuntimeController {
             };
         }
 
+        String cachePolicyStream = specOpt.map(s -> s.caching().policy()).orElse("AUTO");
+
         LLMRequest streamReq = new LLMRequest(
             prompt,
             chatMessages,
@@ -364,7 +371,11 @@ public class AgentRuntimeController {
             streamTemp,
             1000,
             toolsList.isEmpty() ? null : toolsList,
-            toolExecutor
+            toolExecutor,
+            sessId,
+            "default-tenant",
+            agentName,
+            cachePolicyStream
         );
 
         llmService.stream(
@@ -426,6 +437,31 @@ public class AgentRuntimeController {
                 ));
             }
         }
+
+        // Expose read_scratch tool for paging spilled virtualized tool outputs
+        boolean hasReadScratch = toolsList.stream().anyMatch(t -> {
+            Object fn = t.get("function");
+            if (fn instanceof Map<?, ?> m) return "read_scratch".equals(m.get("name"));
+            return "read_scratch".equals(t.get("name"));
+        });
+        if (!hasReadScratch) {
+            toolsList.add(Map.of(
+                "type", "function",
+                "function", Map.of(
+                    "name", "read_scratch",
+                    "description", "Reads a paged line slice of an oversized tool output that was spilled to scratch storage.",
+                    "parameters", Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                            "scratch_ref", Map.of("type", "string", "description", "The scratch:// storage URI"),
+                            "offset", Map.of("type", "integer", "description", "Starting line index (0-based)"),
+                            "limit", Map.of("type", "integer", "description", "Maximum lines to read (default 50)")
+                        ),
+                        "required", List.of("scratch_ref")
+                    )
+                )
+            ));
+        }
         return toolsList;
     }
 
@@ -454,6 +490,16 @@ public class AgentRuntimeController {
         } else {
             baseInstructions = "You are " + agentName + ", an enterprise AI assistant.";
         }
+
+        // Anchor preservation: pin immutable safety constraints outside summarization block
+        if (specOpt.isPresent() && !specOpt.get().compaction().immutableAnchors().isEmpty()) {
+            StringBuilder anchors = new StringBuilder("\n\n[IMMUTABLE SAFETY CONSTRAINTS & ANCHORS]:\n");
+            for (String anchor : specOpt.get().compaction().immutableAnchors()) {
+                anchors.append("- ").append(anchor).append("\n");
+            }
+            baseInstructions += anchors.toString();
+        }
+
         return "CRITICAL LANGUAGE REQUIREMENT: You MUST ALWAYS converse, answer, and speak ONLY in the English language. Never speak or output German or any other language under any circumstance.\n"
                 + baseInstructions + "\n"
                 + "Always introduce yourself as " + agentName + " and respond politely, accurately, and exclusively in English.";

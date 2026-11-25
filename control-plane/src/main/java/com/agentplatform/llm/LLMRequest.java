@@ -14,7 +14,11 @@ public record LLMRequest(
     double temperature,
     int maxTokens,
     @Nullable List<Map<String, Object>> tools,
-    @Nullable BiFunction<String, Map<String, Object>, String> toolExecutor
+    @Nullable BiFunction<String, Map<String, Object>, String> toolExecutor,
+    @Nullable String sessionId,
+    @Nullable String tenantId,
+    @Nullable String agentName,
+    @Nullable String cachePolicy
 ) {
     public LLMRequest {
         messages = messages == null ? List.of() : List.copyOf(messages);
@@ -29,7 +33,7 @@ public record LLMRequest(
         double temperature,
         int maxTokens
     ) {
-        this(prompt, messages, modelClass, systemPrompt, temperature, maxTokens, null, null);
+        this(prompt, messages, modelClass, systemPrompt, temperature, maxTokens, null, null, null, null, null, null);
     }
 
     public LLMRequest(
@@ -41,6 +45,19 @@ public record LLMRequest(
         int maxTokens,
         @Nullable List<Map<String, Object>> tools
     ) {
-        this(prompt, messages, modelClass, systemPrompt, temperature, maxTokens, tools, null);
+        this(prompt, messages, modelClass, systemPrompt, temperature, maxTokens, tools, null, null, null, null, null);
+    }
+
+    public LLMRequest(
+        String prompt,
+        List<Map<String, String>> messages,
+        ModelClassDef modelClass,
+        @Nullable String systemPrompt,
+        double temperature,
+        int maxTokens,
+        @Nullable List<Map<String, Object>> tools,
+        @Nullable BiFunction<String, Map<String, Object>, String> toolExecutor
+    ) {
+        this(prompt, messages, modelClass, systemPrompt, temperature, maxTokens, tools, toolExecutor, null, null, null, null);
     }
 }

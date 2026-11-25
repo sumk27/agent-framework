@@ -24,11 +24,27 @@ public class OpenTelemetryGenAIService {
         String modelName,
         int promptTokens,
         int completionTokens,
+        int cachedPromptTokens,
         long durationMs,
         double costUsd,
         @Nullable String toolName,
         Map<String, String> attributes
-    ) {}
+    ) {
+        public GenAISpan(
+            String traceId,
+            String spanId,
+            String agentName,
+            String modelName,
+            int promptTokens,
+            int completionTokens,
+            long durationMs,
+            double costUsd,
+            @Nullable String toolName,
+            Map<String, String> attributes
+        ) {
+            this(traceId, spanId, agentName, modelName, promptTokens, completionTokens, 0, durationMs, costUsd, toolName, attributes);
+        }
+    }
 
     private final AtomicLong totalTokensRecorded = new AtomicLong(0);
     private final AtomicLong totalRunsRecorded = new AtomicLong(0);

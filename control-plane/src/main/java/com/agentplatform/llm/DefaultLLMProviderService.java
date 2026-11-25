@@ -1,5 +1,9 @@
 package com.agentplatform.llm;
 
+import com.agentplatform.llm.cache.CacheGovernor;
+import com.agentplatform.llm.cache.PromptCacheProperties;
+import com.agentplatform.llm.cache.PromptCacheRule;
+import com.agentplatform.llm.cache.PromptCacheRuleResolver;
 import com.agentplatform.security.secrets.SecretManager;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,7 +24,8 @@ import java.util.function.Consumer;
 
 /**
  * Universal Multi-Provider LLM Service.
- * Supports direct OpenAI, LiteLLM Proxy Gateway, Local Ollama, and high-fidelity fallback synthesis.
+ * Supports direct OpenAI, LiteLLM Proxy Gateway, Local Ollama, and high-fidelity fallback synthesis
+ * with autonomous provider-native prompt prefix caching and O(1) sliding window economics.
  */
 public class DefaultLLMProviderService implements LLMProviderService {
 
@@ -32,6 +37,7 @@ public class DefaultLLMProviderService implements LLMProviderService {
     private final String defaultOllamaBaseUrl;
     private final String defaultLiteLLMBaseUrl;
     private final SecretManager secretManager;
+    private final CacheGovernor cacheGovernor;
 
     public DefaultLLMProviderService() {
         this(
@@ -55,6 +61,21 @@ public class DefaultLLMProviderService implements LLMProviderService {
             String ollamaBaseUrl,
             String liteLLMBaseUrl,
             SecretManager secretManager) {
+        this(
+            openAiBaseUrl,
+            ollamaBaseUrl,
+            liteLLMBaseUrl,
+            secretManager,
+            new CacheGovernor(new PromptCacheRuleResolver(new PromptCacheProperties()))
+        );
+    }
+
+    public DefaultLLMProviderService(
+            String openAiBaseUrl,
+            String ollamaBaseUrl,
+            String liteLLMBaseUrl,
+            SecretManager secretManager,
+            CacheGovernor cacheGovernor) {
         this.httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
@@ -63,6 +84,7 @@ public class DefaultLLMProviderService implements LLMProviderService {
         this.defaultOllamaBaseUrl = ollamaBaseUrl.replaceAll("/+$", "");
         this.defaultLiteLLMBaseUrl = liteLLMBaseUrl.replaceAll("/+$", "");
         this.secretManager = secretManager;
+        this.cacheGovernor = cacheGovernor;
     }
 
     @Override
@@ -181,6 +203,31 @@ public class DefaultLLMProviderService implements LLMProviderService {
         });
     }
 
+    private List<Map<String, Object>> canonicalizeTools(
+        @org.jspecify.annotations.Nullable List<Map<String, Object>> tools,
+        boolean attachCacheControl
+    ) {
+        if (tools == null || tools.isEmpty()) return List.of();
+        List<Map<String, Object>> sorted = new ArrayList<>();
+        for (var t : tools) {
+            sorted.add(new LinkedHashMap<>(t));
+        }
+        sorted.sort(Comparator.comparing(t -> {
+            Object fnObj = t.get("function");
+            if (fnObj instanceof Map<?, ?> fnMap && fnMap.get("name") != null) {
+                return fnMap.get("name").toString();
+            }
+            return t.getOrDefault("name", "").toString();
+        }));
+        if (attachCacheControl && !sorted.isEmpty()) {
+            int lastIdx = sorted.size() - 1;
+            Map<String, Object> lastTool = new LinkedHashMap<>(sorted.get(lastIdx));
+            lastTool.put("cache_control", Map.of("type", "ephemeral"));
+            sorted.set(lastIdx, lastTool);
+        }
+        return sorted;
+    }
+
     private LLMResponse callOpenAiCompatible(
         LLMRequest request,
         String baseUrl,
@@ -188,25 +235,43 @@ public class DefaultLLMProviderService implements LLMProviderService {
         long start,
         String targetModel
     ) throws Exception {
+        // 1. Evaluate Prompt Cache Decision using Governor and Hierarchical Rules
+        int estimatedPrefixTokens = (request.systemPrompt() != null ? estimateTokens(request.systemPrompt()) : 0)
+            + (request.tools() != null ? estimateTokens(request.tools().toString()) : 0);
+
+        CacheGovernor.CacheDecision decision = cacheGovernor.evaluateCacheDecision(
+            request.tenantId() != null ? request.tenantId() : "default-tenant",
+            request.agentName() != null ? request.agentName() : targetModel,
+            request.modelClass().provider(),
+            targetModel,
+            estimatedPrefixTokens,
+            request.sessionId() != null && !request.sessionId().isBlank(),
+            request.cachePolicy()
+        );
+
+        boolean attachCache = decision.shouldAttachCache();
+        PromptCacheRule rule = decision.resolvedRule();
+
         Map<String, Object> body = new HashMap<>();
         body.put("model", targetModel);
         body.put("temperature", request.temperature());
         if (request.maxTokens() > 0) {
             body.put("max_tokens", request.maxTokens());
         }
-        if (request.tools() != null && !request.tools().isEmpty()) {
-            body.put("tools", request.tools());
+
+        List<Map<String, Object>> canonicalTools = canonicalizeTools(
+            request.tools(),
+            attachCache && rule.supportsToolCaching()
+        );
+        if (!canonicalTools.isEmpty()) {
+            body.put("tools", canonicalTools);
             body.put("tool_choice", "auto");
         }
 
         List<Map<String, Object>> messages = new ArrayList<>();
         if (request.systemPrompt() != null && !request.systemPrompt().isBlank()) {
-            boolean isAnthropicOrLiteLLM = "anthropic".equalsIgnoreCase(request.modelClass().provider())
-                || targetModel.contains("claude")
-                || baseUrl.contains("litellm");
-
-            if (isAnthropicOrLiteLLM) {
-                // Provider-native prompt caching marker (Anthropic / LiteLLM cache_control: ephemeral)
+            if (attachCache && rule.supportsPromptCache()) {
+                // Breakpoint 1: Ephemeral cache marker on system block
                 Map<String, Object> cachedSystem = new LinkedHashMap<>();
                 cachedSystem.put("role", "system");
                 cachedSystem.put("content", List.of(
@@ -235,11 +300,13 @@ public class DefaultLLMProviderService implements LLMProviderService {
             .uri(URI.create(baseUrl + "/chat/completions"))
             .timeout(Duration.ofSeconds(60))
             .header("Content-Type", "application/json")
-            .header("Authorization", "Bearer " + apiKey)
-            .header("anthropic-beta", "prompt-caching-2024-07-31")
-            .POST(HttpRequest.BodyPublishers.ofString(jsonPayload));
+            .header("Authorization", "Bearer " + apiKey);
 
-        HttpRequest httpRequest = reqBuilder.build();
+        if (attachCache && rule.headerName() != null && !rule.headerName().isBlank() && rule.headerValue() != null) {
+            reqBuilder.header(rule.headerName(), rule.headerValue());
+        }
+
+        HttpRequest httpRequest = reqBuilder.POST(HttpRequest.BodyPublishers.ofString(jsonPayload)).build();
 
         int maxRetries = 2;
         int attempt = 0;
@@ -321,12 +388,13 @@ public class DefaultLLMProviderService implements LLMProviderService {
             int cachedTokens = root.path("usage").path("prompt_tokens_details").path("cached_tokens")
                 .asInt(root.path("usage").path("cache_read_input_tokens").asInt(0));
             if (cachedTokens > 0) {
-                log.info("Prompt cache hit: {} cached prefix tokens reused for model '{}'", cachedTokens, targetModel);
+                log.info("Prompt cache hit: {} cached prefix tokens reused for model '{}' (decision: {})",
+                    cachedTokens, targetModel, decision.reason());
             }
             long duration = System.currentTimeMillis() - start;
-            double cost = calculateCost(targetModel, pTokens, cTokens);
+            double cost = calculateCost(targetModel, pTokens, cTokens, cachedTokens, rule.readCostMultiplier());
 
-            return new LLMResponse(text, targetModel, request.modelClass().provider(), pTokens, cTokens, duration, cost, toolCalls);
+            return new LLMResponse(text, targetModel, request.modelClass().provider(), pTokens, cTokens, cachedTokens, duration, cost, toolCalls);
         } else {
             throw new RuntimeException("HTTP " + response.statusCode() + ": " + response.body());
         }
@@ -340,12 +408,25 @@ public class DefaultLLMProviderService implements LLMProviderService {
         String targetModel
     ) {
         try {
+            int estimatedPrefixTokens = (request.systemPrompt() != null ? estimateTokens(request.systemPrompt()) : 0)
+                + (request.tools() != null ? estimateTokens(request.tools().toString()) : 0);
+
+            CacheGovernor.CacheDecision streamDecision = cacheGovernor.evaluateCacheDecision(
+                request.tenantId() != null ? request.tenantId() : "default-tenant",
+                request.agentName() != null ? request.agentName() : targetModel,
+                request.modelClass().provider(),
+                targetModel,
+                estimatedPrefixTokens,
+                request.sessionId() != null && !request.sessionId().isBlank(),
+                request.cachePolicy()
+            );
+
+            boolean attachCache = streamDecision.shouldAttachCache();
+            PromptCacheRule rule = streamDecision.resolvedRule();
+
             List<Map<String, Object>> messages = new ArrayList<>();
             if (request.systemPrompt() != null && !request.systemPrompt().isBlank()) {
-                boolean isAnthropicOrLiteLLM = "anthropic".equalsIgnoreCase(request.modelClass().provider())
-                    || targetModel.contains("claude")
-                    || baseUrl.contains("litellm");
-                if (isAnthropicOrLiteLLM) {
+                if (attachCache && rule.supportsPromptCache()) {
                     Map<String, Object> cachedSystem = new LinkedHashMap<>();
                     cachedSystem.put("role", "system");
                     cachedSystem.put("content", List.of(
@@ -370,7 +451,11 @@ public class DefaultLLMProviderService implements LLMProviderService {
                 }
             }
 
-            boolean hasTools = request.tools() != null && !request.tools().isEmpty() && request.toolExecutor() != null;
+            List<Map<String, Object>> canonicalTools = canonicalizeTools(
+                request.tools(),
+                attachCache && rule.supportsToolCaching()
+            );
+            boolean hasTools = !canonicalTools.isEmpty() && request.toolExecutor() != null;
 
             // Step 1: If tools are active, check if model invokes any tool
             if (hasTools) {
@@ -378,20 +463,24 @@ public class DefaultLLMProviderService implements LLMProviderService {
                 checkBody.put("model", targetModel);
                 checkBody.put("messages", messages);
                 checkBody.put("stream", false);
-                checkBody.put("tools", request.tools());
+                checkBody.put("tools", canonicalTools);
                 checkBody.put("tool_choice", "auto");
                 if (request.temperature() >= 0) {
                     checkBody.put("temperature", request.temperature());
                 }
 
                 String jsonPayload = objectMapper.writeValueAsString(checkBody);
-                HttpRequest httpRequest = HttpRequest.newBuilder()
+                HttpRequest.Builder checkReqBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + "/chat/completions"))
                     .timeout(Duration.ofSeconds(60))
                     .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
-                    .build();
+                    .header("Authorization", "Bearer " + apiKey);
+
+                if (attachCache && rule.headerName() != null && !rule.headerName().isBlank() && rule.headerValue() != null) {
+                    checkReqBuilder.header(rule.headerName(), rule.headerValue());
+                }
+
+                HttpRequest httpRequest = checkReqBuilder.POST(HttpRequest.BodyPublishers.ofString(jsonPayload)).build();
 
                 HttpResponse<String> resp = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
                 if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
@@ -466,13 +555,17 @@ public class DefaultLLMProviderService implements LLMProviderService {
             }
 
             String streamPayload = objectMapper.writeValueAsString(streamBody);
-            HttpRequest streamHttpRequest = HttpRequest.newBuilder()
+            HttpRequest.Builder streamReqBuilder = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + "/chat/completions"))
                 .timeout(Duration.ofSeconds(60))
                 .header("Content-Type", "application/json")
-                .header("Authorization", "Bearer " + apiKey)
-                .POST(HttpRequest.BodyPublishers.ofString(streamPayload))
-                .build();
+                .header("Authorization", "Bearer " + apiKey);
+
+            if (attachCache && rule.headerName() != null && !rule.headerName().isBlank() && rule.headerValue() != null) {
+                streamReqBuilder.header(rule.headerName(), rule.headerValue());
+            }
+
+            HttpRequest streamHttpRequest = streamReqBuilder.POST(HttpRequest.BodyPublishers.ofString(streamPayload)).build();
 
             HttpResponse<java.io.InputStream> response = httpClient.send(streamHttpRequest, HttpResponse.BodyHandlers.ofInputStream());
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
@@ -594,6 +687,10 @@ public class DefaultLLMProviderService implements LLMProviderService {
     }
 
     private double calculateCost(String modelName, int promptTokens, int completionTokens) {
+        return calculateCost(modelName, promptTokens, completionTokens, 0, 0.10);
+    }
+
+    private double calculateCost(String modelName, int promptTokens, int completionTokens, int cachedTokens, double readCostMultiplier) {
         double promptRatePerM = 0.15;
         double completionRatePerM = 0.60;
 
@@ -604,6 +701,9 @@ public class DefaultLLMProviderService implements LLMProviderService {
             return 0.0;
         }
 
-        return (promptTokens * promptRatePerM / 1_000_000.0) + (completionTokens * completionRatePerM / 1_000_000.0);
+        double uncachedPromptTokens = Math.max(0, promptTokens - cachedTokens);
+        double promptCost = (uncachedPromptTokens * promptRatePerM / 1_000_000.0)
+                          + (cachedTokens * (promptRatePerM * readCostMultiplier) / 1_000_000.0);
+        return promptCost + (completionTokens * completionRatePerM / 1_000_000.0);
     }
 }

@@ -22,3 +22,6 @@ agentplatform:
   rag:
     qdrant-url: ${QDRANT_URL:http://qdrant:6333}
     collection: agent_knowledge_base
+  prompt-cache:
+    enabled: true
+
