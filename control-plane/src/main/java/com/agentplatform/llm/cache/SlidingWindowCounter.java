@@ -51,6 +51,14 @@ public class SlidingWindowCounter {
         return curr + (prev * prevWeight);
     }
 
+    /**
+     * Records a run and projects the normalized hourly request rate.
+     */
+    public double recordAndEstimateHourlyRate() {
+        double currentWindowRate = recordAndEstimate();
+        return currentWindowRate * (3600.0 / windowSeconds);
+    }
+
     public boolean isBurstActive(int threshold) {
         return recordAndEstimate() >= threshold;
     }

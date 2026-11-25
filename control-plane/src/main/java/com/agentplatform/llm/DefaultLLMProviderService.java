@@ -203,9 +203,19 @@ public class DefaultLLMProviderService implements LLMProviderService {
         });
     }
 
+    private Map<String, Object> buildCacheControl(PromptCacheRule rule) {
+        Map<String, Object> cc = new LinkedHashMap<>();
+        cc.put("type", "ephemeral");
+        if (rule.ttlMode() == com.agentplatform.llm.cache.TtlMode.EXPLICIT_LEASE && rule.ttlSeconds() > 0) {
+            cc.put("ttl", rule.ttlSeconds() + "s");
+        }
+        return cc;
+    }
+
     private List<Map<String, Object>> canonicalizeTools(
         @org.jspecify.annotations.Nullable List<Map<String, Object>> tools,
-        boolean attachCacheControl
+        boolean attachCacheControl,
+        PromptCacheRule rule
     ) {
         if (tools == null || tools.isEmpty()) return List.of();
         List<Map<String, Object>> sorted = new ArrayList<>();
@@ -222,7 +232,7 @@ public class DefaultLLMProviderService implements LLMProviderService {
         if (attachCacheControl && !sorted.isEmpty()) {
             int lastIdx = sorted.size() - 1;
             Map<String, Object> lastTool = new LinkedHashMap<>(sorted.get(lastIdx));
-            lastTool.put("cache_control", Map.of("type", "ephemeral"));
+            lastTool.put("cache_control", buildCacheControl(rule));
             sorted.set(lastIdx, lastTool);
         }
         return sorted;
@@ -251,6 +261,9 @@ public class DefaultLLMProviderService implements LLMProviderService {
 
         boolean attachCache = decision.shouldAttachCache();
         PromptCacheRule rule = decision.resolvedRule();
+        boolean injectCacheMarkers = attachCache
+            && rule.ttlMode() != com.agentplatform.llm.cache.TtlMode.IMPLICIT_SERVER
+            && rule.ttlMode() != com.agentplatform.llm.cache.TtlMode.NONE;
 
         Map<String, Object> body = new HashMap<>();
         body.put("model", targetModel);
@@ -261,7 +274,8 @@ public class DefaultLLMProviderService implements LLMProviderService {
 
         List<Map<String, Object>> canonicalTools = canonicalizeTools(
             request.tools(),
-            attachCache && rule.supportsToolCaching()
+            injectCacheMarkers && rule.supportsToolCaching(),
+            rule
         );
         if (!canonicalTools.isEmpty()) {
             body.put("tools", canonicalTools);
@@ -270,7 +284,7 @@ public class DefaultLLMProviderService implements LLMProviderService {
 
         List<Map<String, Object>> messages = new ArrayList<>();
         if (request.systemPrompt() != null && !request.systemPrompt().isBlank()) {
-            if (attachCache && rule.supportsPromptCache()) {
+            if (injectCacheMarkers && rule.supportsPromptCache()) {
                 // Breakpoint 1: Ephemeral cache marker on system block
                 Map<String, Object> cachedSystem = new LinkedHashMap<>();
                 cachedSystem.put("role", "system");
@@ -278,7 +292,7 @@ public class DefaultLLMProviderService implements LLMProviderService {
                     Map.of(
                         "type", "text",
                         "text", request.systemPrompt(),
-                        "cache_control", Map.of("type", "ephemeral")
+                        "cache_control", buildCacheControl(rule)
                     )
                 ));
                 messages.add(cachedSystem);
@@ -423,17 +437,20 @@ public class DefaultLLMProviderService implements LLMProviderService {
 
             boolean attachCache = streamDecision.shouldAttachCache();
             PromptCacheRule rule = streamDecision.resolvedRule();
+            boolean injectCacheMarkers = attachCache
+                && rule.ttlMode() != com.agentplatform.llm.cache.TtlMode.IMPLICIT_SERVER
+                && rule.ttlMode() != com.agentplatform.llm.cache.TtlMode.NONE;
 
             List<Map<String, Object>> messages = new ArrayList<>();
             if (request.systemPrompt() != null && !request.systemPrompt().isBlank()) {
-                if (attachCache && rule.supportsPromptCache()) {
+                if (injectCacheMarkers && rule.supportsPromptCache()) {
                     Map<String, Object> cachedSystem = new LinkedHashMap<>();
                     cachedSystem.put("role", "system");
                     cachedSystem.put("content", List.of(
                         Map.of(
                             "type", "text",
                             "text", request.systemPrompt(),
-                            "cache_control", Map.of("type", "ephemeral")
+                            "cache_control", buildCacheControl(rule)
                         )
                     ));
                     messages.add(cachedSystem);
@@ -453,7 +470,8 @@ public class DefaultLLMProviderService implements LLMProviderService {
 
             List<Map<String, Object>> canonicalTools = canonicalizeTools(
                 request.tools(),
-                attachCache && rule.supportsToolCaching()
+                injectCacheMarkers && rule.supportsToolCaching(),
+                rule
             );
             boolean hasTools = !canonicalTools.isEmpty() && request.toolExecutor() != null;
 

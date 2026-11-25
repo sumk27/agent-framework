@@ -22,6 +22,8 @@ class PromptCacheRuleResolverTest {
         assertEquals(0.10, rule.readCostMultiplier());
         assertEquals("anthropic-beta", rule.headerName());
         assertEquals("prompt-caching-2024-07-31", rule.headerValue());
+        assertEquals(CacheStrategy.WRITE_PENALTY_AVERSION, rule.strategy());
+        assertEquals(TtlMode.FIXED_ROLLING, rule.ttlMode());
     }
 
     @Test
@@ -31,26 +33,35 @@ class PromptCacheRuleResolverTest {
         assertTrue(rule.supportsPromptCache());
         assertEquals(2048, rule.minTokens(), "Opus must require 2048 token floor");
         assertEquals(0.10, rule.readCostMultiplier());
+        assertEquals(CacheStrategy.WRITE_PENALTY_AVERSION, rule.strategy());
+        assertEquals(TtlMode.FIXED_ROLLING, rule.ttlMode());
     }
 
     @Test
-    @DisplayName("Should resolve Gemini with 32k token floor and 1 hour lease")
+    @DisplayName("Should resolve Gemini with 32k token floor and calculate storage break-even")
     void testResolveGemini() {
         PromptCacheRule rule = resolver.resolve("gemini", "gemini-1.5-pro");
         assertTrue(rule.supportsPromptCache());
         assertEquals(32768, rule.minTokens(), "Gemini requires 32k token floor");
         assertEquals(3600, rule.ttlSeconds());
         assertEquals(0.25, rule.readCostMultiplier());
+        assertEquals(CacheStrategy.STORAGE_BREAK_EVEN, rule.strategy());
+        assertEquals(TtlMode.EXPLICIT_LEASE, rule.ttlMode());
+
+        double breakEven = rule.calculateHourlyBreakEven();
+        assertEquals(4.8, breakEven, 0.05, "Gemini 1.5 Pro requires 4.8 runs/hr to offset $4.50/M storage fee");
     }
 
     @Test
-    @DisplayName("Should resolve OpenAI with 50% read discount and automatic caching")
+    @DisplayName("Should resolve OpenAI with greedy zero-risk strategy and automatic caching")
     void testResolveOpenAI() {
         PromptCacheRule rule = resolver.resolve("openai", "gpt-4o");
         assertTrue(rule.supportsPromptCache());
         assertEquals(1024, rule.minTokens());
         assertEquals(1.00, rule.writeCostMultiplier(), "OpenAI charges no write surcharge");
         assertEquals(0.50, rule.readCostMultiplier(), "OpenAI has 50% read discount");
+        assertEquals(CacheStrategy.GREEDY_ZERO_RISK, rule.strategy());
+        assertEquals(TtlMode.IMPLICIT_SERVER, rule.ttlMode());
     }
 
     @Test
@@ -58,5 +69,7 @@ class PromptCacheRuleResolverTest {
     void testResolveOllama() {
         PromptCacheRule rule = resolver.resolve("ollama", "llama3.2:1b");
         assertFalse(rule.supportsPromptCache(), "Ollama should not activate remote prompt caching headers");
+        assertEquals(CacheStrategy.UNSUPPORTED, rule.strategy());
+        assertEquals(TtlMode.NONE, rule.ttlMode());
     }
 }

@@ -184,9 +184,15 @@ To optimize latency (up to 80% reduction) and cost (up to 90% savings) while pre
   - Maps model-specific token minimums (e.g. 1024 for Claude Sonnet / OpenAI, 2048 for Claude Opus, 32768 for Gemini Pro), ephemeral TTLs, header schemas, and read discount multipliers.
   - 100% config-driven via `application.yml` and Kubernetes ConfigMaps—zero code deployments needed when LLM providers update prices or token floors.
 
+- **Autonomous Economic Strategies & Provider TTL Modes (`CacheStrategy` & `TtlMode`)**:
+  - `WRITE_PENALTY_AVERSION` (Anthropic Claude): Gated on active sessions or burst threshold ($\ge 2$ runs/5m) to prevent paying Anthropic's +25% cache write surcharge on cold runs. Uses `TtlMode.FIXED_ROLLING` (strictly 300s rolling, rejecting custom TTL parameters in API).
+  - `GREEDY_ZERO_RISK` (OpenAI GPT-4o & DeepSeek): Because OpenAI and DeepSeek charge 0% write surcharge and $0 storage fee, caching attaches immediately on call #1 when above token floor (1024 / 64 tokens) with `TtlMode.IMPLICIT_SERVER` (automatic server-side LRU).
+  - `STORAGE_BREAK_EVEN` (Google Gemini 1.5 Pro / Flash): Evaluates hourly storage fees ($4.50/M tokens/hr for Pro, $1.00/M for Flash) against read discount savings ($0.9375/M savings on Pro). Automatically calculates break-even frequency ($K = 4.8\text{ runs/hr}$ for Pro) and attaches `TtlMode.EXPLICIT_LEASE` with `"ttl": "3600s"` only when traffic volume offsets ongoing storage fees.
+  - `UNSUPPORTED` (Local / Ollama): Gracefully suppresses caching headers for local models.
+
 - **O(1) Sliding-Window Counter & Cache Governor (`CacheGovernor`)**:
   - Replaces memory-heavy $O(N)$ sorted-set logs with constant-space (~32 bytes) weighted approximation rate counting.
-  - Evaluates burst frequency ($\Delta t < 5\text{m}$) and session presence (`sessionId`), preventing cache write penalties (+25%) on cold single-shot cron runs while automatically activating prompt caching during interactive sessions and traffic bursts.
+  - Auto-couples window duration to the provider model's physical TTL (300s for Anthropic, 600s for OpenAI, 3600s for Gemini) and projects normalized hourly request rates (`recordAndEstimateHourlyRate()`).
 
 - **Deterministic Prefix Stability & Canonical Tool Ordering**:
   - Enforces alphabetical canonical sorting of tool schemas by `name` before JSON serialization, preventing cache invalidation from Java `HashMap` nondeterminism.

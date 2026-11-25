@@ -24,31 +24,45 @@ public class PromptCacheProperties {
     private Map<String, PromptCacheRule> models = new HashMap<>();
 
     public PromptCacheProperties() {
-        // Initialize industry baseline provider defaults
+        // Anthropic: +25% write penalty, free storage, 5m fixed rolling TTL, requires burst/session
         providers.put("anthropic", new PromptCacheRule(
-            1024, 300, 300, 2, 1.25, 0.10, true, true, "anthropic-beta", "prompt-caching-2024-07-31"
+            1024, 300, 300, 2, 1.25, 0.10, true, true, "anthropic-beta", "prompt-caching-2024-07-31",
+            CacheStrategy.WRITE_PENALTY_AVERSION, TtlMode.FIXED_ROLLING, 0.0, 3.00
         ));
+
+        // OpenAI: 0% write surcharge, free storage, 10m implicit server LRU -> aggressive greedy cache
         providers.put("openai", new PromptCacheRule(
-            1024, 600, 300, 2, 1.00, 0.50, true, false, null, null
+            1024, 600, 600, 1, 1.00, 0.50, true, false, null, null,
+            CacheStrategy.GREEDY_ZERO_RISK, TtlMode.IMPLICIT_SERVER, 0.0, 2.50
         ));
+
+        // Gemini: 0% write surcharge, $4.50/M/hr storage on Pro, explicit lease TTL, break-even gated
         providers.put("gemini", new PromptCacheRule(
-            32768, 3600, 300, 2, 1.00, 0.25, true, true, null, null
+            32768, 3600, 3600, 2, 1.00, 0.25, true, true, null, null,
+            CacheStrategy.STORAGE_BREAK_EVEN, TtlMode.EXPLICIT_LEASE, 4.50, 1.25
         ));
+
+        // DeepSeek: 0% write surcharge, 64 token floor, free storage, 90% read discount -> aggressive greedy
         providers.put("deepseek", new PromptCacheRule(
-            64, 300, 300, 2, 1.00, 0.10, true, true, null, null
+            64, 300, 300, 1, 1.00, 0.10, true, true, null, null,
+            CacheStrategy.GREEDY_ZERO_RISK, TtlMode.IMPLICIT_SERVER, 0.0, 0.27
         ));
+
         providers.put("ollama", PromptCacheRule.unsupported());
         providers.put("local", PromptCacheRule.unsupported());
 
         // Model-specific overrides
         models.put("claude-3-opus", new PromptCacheRule(
-            2048, 300, 300, 2, 1.25, 0.10, true, true, "anthropic-beta", "prompt-caching-2024-07-31"
+            2048, 300, 300, 2, 1.25, 0.10, true, true, "anthropic-beta", "prompt-caching-2024-07-31",
+            CacheStrategy.WRITE_PENALTY_AVERSION, TtlMode.FIXED_ROLLING, 0.0, 15.00
         ));
         models.put("gemini-1.5-pro", new PromptCacheRule(
-            32768, 3600, 300, 2, 1.00, 0.25, true, true, null, null
+            32768, 3600, 3600, 2, 1.00, 0.25, true, true, null, null,
+            CacheStrategy.STORAGE_BREAK_EVEN, TtlMode.EXPLICIT_LEASE, 4.50, 1.25
         ));
         models.put("gemini-1.5-flash", new PromptCacheRule(
-            32768, 3600, 300, 2, 1.00, 0.25, true, true, null, null
+            32768, 3600, 3600, 2, 1.00, 0.25, true, true, null, null,
+            CacheStrategy.STORAGE_BREAK_EVEN, TtlMode.EXPLICIT_LEASE, 1.00, 0.075
         ));
     }
 

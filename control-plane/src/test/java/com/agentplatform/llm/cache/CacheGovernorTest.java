@@ -29,7 +29,7 @@ class CacheGovernorTest {
     }
 
     @Test
-    @DisplayName("Should activate caching for interactive sessions when above floor")
+    @DisplayName("Should activate caching for interactive sessions on Anthropic when above floor")
     void testInteractiveSession() {
         CacheGovernor.CacheDecision decision = governor.evaluateCacheDecision(
             "default-tenant",
@@ -46,7 +46,7 @@ class CacheGovernorTest {
     }
 
     @Test
-    @DisplayName("Should suppress caching for cold single-shot calls to prevent 25% write penalty")
+    @DisplayName("Should suppress caching on Anthropic for cold single-shot calls to prevent 25% write penalty")
     void testColdSingleShotSuppression() {
         CacheGovernor.CacheDecision decision = governor.evaluateCacheDecision(
             "tenant-isolated",
@@ -64,7 +64,7 @@ class CacheGovernorTest {
     }
 
     @Test
-    @DisplayName("Should activate caching when burst rate threshold is reached")
+    @DisplayName("Should activate caching on Anthropic when burst rate threshold is reached")
     void testBurstActivation() {
         String agent = "high-freq-webhook-agent";
 
@@ -78,6 +78,58 @@ class CacheGovernorTest {
 
         assertTrue(burstDecision.shouldAttachCache());
         assertTrue(burstDecision.reason().contains("BURST_TRAFFIC_ACTIVE"));
+    }
+
+    @Test
+    @DisplayName("Should greedily cache on OpenAI on 1st call due to zero write surcharge and free storage")
+    void testOpenAiGreedyZeroRiskCaching() {
+        CacheGovernor.CacheDecision decision = governor.evaluateCacheDecision(
+            "tenant-openai",
+            "cron-bot",
+            "openai",
+            "gpt-4o",
+            2500,
+            false, // Even without session or prior runs!
+            "AUTO"
+        );
+
+        assertTrue(decision.shouldAttachCache());
+        assertTrue(decision.reason().contains("GREEDY_ZERO_RISK"));
+    }
+
+    @Test
+    @DisplayName("Should reject Gemini caching when run rate does not cover hourly storage fee")
+    void testGeminiStorageBreakEvenUneconomical() {
+        // Single run in 1 hour -> 1 run/hr < 4.8 break-even runs/hr
+        CacheGovernor.CacheDecision decision = governor.evaluateCacheDecision(
+            "tenant-gemini-cold",
+            "infrequent-bot",
+            "gemini",
+            "gemini-1.5-pro",
+            40000,
+            false,
+            "AUTO"
+        );
+
+        assertFalse(decision.shouldAttachCache());
+        assertTrue(decision.reason().contains("UNECONOMICAL_STORAGE_COST"));
+    }
+
+    @Test
+    @DisplayName("Should activate Gemini caching when run rate meets or exceeds break-even frequency")
+    void testGeminiStorageBreakEvenMet() {
+        String agent = "frequent-gemini-bot";
+        // Execute 5 calls in the 1-hour window to surpass 4.8 runs/hr break-even
+        for (int i = 0; i < 4; i++) {
+            governor.evaluateCacheDecision("tenant-gemini-burst", agent, "gemini", "gemini-1.5-pro", 40000, false, "AUTO");
+        }
+
+        CacheGovernor.CacheDecision decision = governor.evaluateCacheDecision(
+            "tenant-gemini-burst", agent, "gemini", "gemini-1.5-pro", 40000, false, "AUTO"
+        );
+
+        assertTrue(decision.shouldAttachCache());
+        assertTrue(decision.reason().contains("STORAGE_BREAK_EVEN_MET"));
     }
 
     @Test

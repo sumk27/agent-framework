@@ -28,4 +28,21 @@ class SlidingWindowCounterTest {
         counter.recordAndEstimate();
         assertFalse(counter.isBurstActive(5));
     }
+
+    @Test
+    @DisplayName("Should project normalized hourly rate from sliding window")
+    void testHourlyRateProjection() {
+        // 3600-second (1 hour) window
+        SlidingWindowCounter hourCounter = new SlidingWindowCounter(3600);
+        hourCounter.recordAndEstimate();
+        hourCounter.recordAndEstimate();
+        double hourlyRate = hourCounter.recordAndEstimateHourlyRate();
+        assertEquals(3.0, hourlyRate, 0.05, "3 calls in a 1-hour window should project ~3 runs/hour");
+
+        // 300-second (5 min) window: 2 calls in 5 minutes = 24 calls/hour
+        SlidingWindowCounter fiveMinCounter = new SlidingWindowCounter(300);
+        fiveMinCounter.recordAndEstimate();
+        double fiveMinRate = fiveMinCounter.recordAndEstimateHourlyRate();
+        assertEquals(24.0, fiveMinRate, 0.05, "2 calls in a 5-minute window should project 24 runs/hour");
+    }
 }
