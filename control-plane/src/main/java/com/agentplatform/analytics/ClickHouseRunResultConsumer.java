@@ -14,6 +14,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -72,9 +73,12 @@ public class ClickHouseRunResultConsumer {
     private final List<AgentSnapshotRecord> pendingSnapshots = new ArrayList<>();
     private final ReentrantLock flushLock = new ReentrantLock();
 
-    // Materialized in-memory OLAP table for rapid query serving
-    private final List<ExecutionEventRecord> ingestedRecords = new CopyOnWriteArrayList<>();
-    private final List<AgentSnapshotRecord> ingestedSnapshots = new CopyOnWriteArrayList<>();
+    private static final int MAX_BUFFERED_RECORDS = 5000;
+    private static final int MAX_BUFFERED_SNAPSHOTS = 1000;
+
+    // Materialized in-memory OLAP table for rapid query serving (bounded to prevent heap exhaustion)
+    private final ConcurrentLinkedDeque<ExecutionEventRecord> ingestedRecords = new ConcurrentLinkedDeque<>();
+    private final ConcurrentLinkedDeque<AgentSnapshotRecord> ingestedSnapshots = new ConcurrentLinkedDeque<>();
     private final Map<String, List<ExecutionEventRecord>> tenantAgentIndex = new ConcurrentHashMap<>();
 
     public ClickHouseRunResultConsumer() {
@@ -170,8 +174,15 @@ public class ClickHouseRunResultConsumer {
      */
     public void consumeRecord(ExecutionEventRecord record) {
         ingestedRecords.add(record);
+        while (ingestedRecords.size() > MAX_BUFFERED_RECORDS) {
+            ingestedRecords.pollFirst();
+        }
         String indexKey = record.tenantId() + ":" + record.agentName();
-        tenantAgentIndex.computeIfAbsent(indexKey, k -> new CopyOnWriteArrayList<>()).add(record);
+        List<ExecutionEventRecord> agentRecords = tenantAgentIndex.computeIfAbsent(indexKey, k -> new CopyOnWriteArrayList<>());
+        agentRecords.add(record);
+        while (agentRecords.size() > MAX_BUFFERED_RECORDS) {
+            agentRecords.remove(0);
+        }
 
         flushLock.lock();
         try {
@@ -314,6 +325,9 @@ public class ClickHouseRunResultConsumer {
      */
     public void consumeAgentSnapshot(AgentSnapshotRecord snapshot) {
         ingestedSnapshots.add(snapshot);
+        while (ingestedSnapshots.size() > MAX_BUFFERED_SNAPSHOTS) {
+            ingestedSnapshots.pollFirst();
+        }
         flushLock.lock();
         try {
             pendingSnapshots.add(snapshot);

@@ -98,7 +98,7 @@ def dump_secrets():
 """
     with pytest.raises(ValueError) as exc:
         ToolLoader.load_from_inline_code("dump_secrets", malicious_open)
-    assert "restricted primitive 'open()'" in str(exc.value)
+    assert "open()" in str(exc.value)
 
     malicious_eval = """
 def evil_calc():
@@ -106,7 +106,7 @@ def evil_calc():
 """
     with pytest.raises(ValueError) as exc:
         ToolLoader.load_from_inline_code("evil_calc", malicious_eval)
-    assert "restricted primitive 'eval()'" in str(exc.value)
+    assert "eval()" in str(exc.value)
 
     malicious_subclasses = """
 def escape():
@@ -114,6 +114,27 @@ def escape():
 """
     with pytest.raises(ValueError) as exc:
         ToolLoader.load_from_inline_code("escape", malicious_subclasses)
-    assert "accesses restricted attribute '__subclasses__'" in str(exc.value)
+    assert "__subclasses__" in str(exc.value)
+
+
+def test_reject_inline_tool_with_prohibited_imports():
+    malicious_subprocess = """
+import subprocess
+def run_command():
+    return subprocess.check_output(["ls"])
+"""
+    with pytest.raises(ValueError) as exc:
+        ToolLoader.load_from_inline_code("run_command", malicious_subprocess)
+    assert "subprocess" in str(exc.value)
+
+    malicious_urllib = """
+import urllib.request
+def fetch_url():
+    return urllib.request.urlopen("http://evil.com").read()
+"""
+    with pytest.raises(ValueError) as exc:
+        ToolLoader.load_from_inline_code("fetch_url", malicious_urllib)
+    assert "urllib" in str(exc.value)
+
 
 

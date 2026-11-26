@@ -317,3 +317,40 @@ data = memory.group["finance"]["salary-report"]
     assert res["success"] is False
     assert "KeyError" in res["error"]
     assert "finance" in res["error"]
+
+
+def test_validator_urllib_and_banned_modules():
+    # 1. urllib.request is banned
+    res1 = CodeModeValidator.validate_code("import urllib.request\nurllib.request.urlopen('http://evil.com')")
+    assert res1["valid"] is False
+    assert "urllib" in res1["error"]
+
+    # 2. from urllib import request is banned
+    res2 = CodeModeValidator.validate_code("from urllib import request\nrequest.urlopen('http://evil.com')")
+    assert res2["valid"] is False
+    assert "urllib" in res2["error"]
+
+    # 3. from urllib.request import urlopen is banned
+    res3 = CodeModeValidator.validate_code("from urllib.request import urlopen\nurlopen('http://evil.com')")
+    assert res3["valid"] is False
+    assert "urllib" in res3["error"]
+
+    # 4. plain urllib is banned
+    res4 = CodeModeValidator.validate_code("import urllib\nprint(urllib)")
+    assert res4["valid"] is False
+    assert "urllib" in res4["error"]
+
+    # 5. urllib.parse is allowed
+    res5 = CodeModeValidator.validate_code("import urllib.parse\np = urllib.parse.urlparse('https://example.com')")
+    assert res5["valid"] is True
+
+    # 6. from urllib.parse import urlparse is allowed
+    res6 = CodeModeValidator.validate_code("from urllib.parse import urlparse\np = urlparse('https://example.com')")
+    assert res6["valid"] is True
+
+    # 7. subprocess and other banned modules are rejected
+    for mod in ["subprocess", "socket", "ctypes", "multiprocessing", "pickle"]:
+        r = CodeModeValidator.validate_code(f"import {mod}")
+        assert r["valid"] is False
+        assert "prohibited" in r["error"] or mod in r["error"]
+

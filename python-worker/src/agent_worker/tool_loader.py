@@ -9,8 +9,13 @@ import importlib.util
 import os
 import sys
 import ast
-from typing import Any, Callable, Dict, Optional, Tuple, get_type_hints
+from typing import Any, Callable, Dict, Optional, Set, Tuple, get_type_hints
 from agent_worker.sandbox_guard import SandboxPolicy, sandbox_execution_context
+
+BANNED_INLINE_MODULES: Set[str] = {
+    "subprocess", "shutil", "ctypes", "pty", "commands",
+    "pickle", "marshal", "importlib", "builtins", "__builtin__",
+}
 
 
 def python_type_to_json_schema(py_type: Any) -> Dict[str, Any]:
@@ -130,13 +135,32 @@ class ToolLoader:
         except SyntaxError as e:
             raise ValueError(f"Syntax error in inline tool '{name}': {e.msg} at line {e.lineno}")
 
-        # Block dangerous primitives and internal attribute introspection during loading
+        # Block dangerous primitives, prohibited modules, and internal attribute introspection during loading
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 if node.func.id in ("eval", "exec", "compile", "open", "breakpoint"):
                     raise ValueError(f"Security violation: inline tool '{name}' invokes restricted primitive '{node.func.id}()'")
             if isinstance(node, ast.Attribute) and node.attr in ("__subclasses__", "__globals__", "__builtins__", "__loader__", "__spec__"):
                 raise ValueError(f"Security violation: inline tool '{name}' accesses restricted attribute '{node.attr}'")
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root_mod = alias.name.split(".")[0]
+                    if root_mod in BANNED_INLINE_MODULES or alias.name in BANNED_INLINE_MODULES:
+                        raise ValueError(f"Security violation: inline tool '{name}' imports prohibited module '{alias.name}'")
+                    if root_mod == "urllib" and alias.name != "urllib.parse" and not alias.name.startswith("urllib.parse."):
+                        raise ValueError(f"Security violation: inline tool '{name}' imports restricted module '{alias.name}'. Only 'urllib.parse' is permitted from urllib.")
+            if isinstance(node, ast.ImportFrom):
+                full_mod = node.module or ""
+                root_mod = full_mod.split(".")[0]
+                if root_mod in BANNED_INLINE_MODULES or full_mod in BANNED_INLINE_MODULES:
+                    raise ValueError(f"Security violation: inline tool '{name}' imports from prohibited module '{full_mod}'")
+                if root_mod == "urllib":
+                    if full_mod == "urllib":
+                        for alias in node.names:
+                            if alias.name != "parse":
+                                raise ValueError(f"Security violation: inline tool '{name}' imports restricted attribute '{alias.name}' from 'urllib'")
+                    elif full_mod != "urllib.parse" and not full_mod.startswith("urllib.parse."):
+                        raise ValueError(f"Security violation: inline tool '{name}' imports from restricted module '{full_mod}'. Only 'urllib.parse' is permitted from urllib.")
 
         local_scope: Dict[str, Any] = {}
         with sandbox_execution_context(policy or SandboxPolicy()):

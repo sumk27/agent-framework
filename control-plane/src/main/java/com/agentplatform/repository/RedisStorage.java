@@ -61,6 +61,10 @@ public class RedisStorage implements PlatformStorage {
         return "storage:checkpoints:" + runId;
     }
 
+    private String activeRunsKey(String tenantId) {
+        return "storage:active_runs:" + tenantId;
+    }
+
     // =========================================================================
     // AgentRepository Implementation
     // =========================================================================
@@ -163,7 +167,11 @@ public class RedisStorage implements PlatformStorage {
         try {
             String json = objectMapper.writeValueAsString(record);
             syncCommands.set(runKey(record.runId()), json);
+            syncCommands.lrem(agentRunsKey(record.tenantId(), record.agentName()), 0, record.runId());
             syncCommands.lpush(agentRunsKey(record.tenantId(), record.agentName()), record.runId());
+            if ("RUNNING".equalsIgnoreCase(record.status()) || "WAITING_APPROVAL".equalsIgnoreCase(record.status())) {
+                syncCommands.sadd(activeRunsKey(record.tenantId()), record.runId());
+            }
         } catch (Exception e) {
             log.warn("RedisStorage createRun failed for {}: {}", record.runId(), e.getMessage());
         }
@@ -204,6 +212,9 @@ public class RedisStorage implements PlatformStorage {
             );
             try {
                 syncCommands.set(runKey(runId), objectMapper.writeValueAsString(updated));
+                if ("COMPLETED".equalsIgnoreCase(status) || "FAILED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
+                    syncCommands.srem(activeRunsKey(cur.tenantId()), runId);
+                }
             } catch (Exception e) {
                 log.warn("RedisStorage updateRunOutcome failed for {}: {}", runId, e.getMessage());
             }
@@ -225,6 +236,11 @@ public class RedisStorage implements PlatformStorage {
             );
             try {
                 syncCommands.set(runKey(runId), objectMapper.writeValueAsString(updated));
+                if ("COMPLETED".equalsIgnoreCase(status) || "FAILED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
+                    syncCommands.srem(activeRunsKey(cur.tenantId()), runId);
+                } else if ("RUNNING".equalsIgnoreCase(status) || "WAITING_APPROVAL".equalsIgnoreCase(status)) {
+                    syncCommands.sadd(activeRunsKey(cur.tenantId()), runId);
+                }
             } catch (Exception e) {
                 log.warn("RedisStorage updateRunStatus failed for {}: {}", runId, e.getMessage());
             }
@@ -250,6 +266,23 @@ public class RedisStorage implements PlatformStorage {
 
     @Override
     public List<RunRecord> listActiveRuns(String tenantId, String status) {
+        try {
+            Set<String> runIds = syncCommands.smembers(activeRunsKey(tenantId));
+            if (runIds != null && !runIds.isEmpty()) {
+                List<RunRecord> active = new ArrayList<>();
+                for (String rId : runIds) {
+                    getRun(rId).ifPresent(r -> {
+                        if (status == null || status.isBlank() || status.equalsIgnoreCase(r.status())) {
+                            active.add(r);
+                        }
+                    });
+                }
+                return active;
+            }
+            return List.of();
+        } catch (Exception e) {
+            log.warn("RedisStorage listActiveRuns failed for tenant {}: {}", tenantId, e.getMessage());
+        }
         return localFallback.listActiveRuns(tenantId, status);
     }
 

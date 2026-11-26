@@ -9,10 +9,17 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 
 class CodeModeValidator:
+    BANNED_MODULES: Set[str] = {
+        "subprocess", "os", "sys", "shutil", "socket", "ctypes", "threading",
+        "multiprocessing", "importlib", "pickle", "marshal", "pty", "commands",
+        "builtins", "__builtin__", "signal", "tempfile", "posix", "nt", "webbrowser",
+        "http.server", "xmlrpc", "ftplib", "smtplib", "telnetlib"
+    }
+
     ALLOWED_MODULES: Set[str] = {
         "mcp", "json", "math", "datetime", "re", "collections", "itertools",
         "typing", "functools", "random", "decimal", "string", "dataclasses",
-        "time", "urllib", "urllib.parse", "pandas", "numpy"
+        "time", "urllib.parse", "pandas", "numpy"
     }
 
     RESTRICTED_BUILTINS: Set[str] = {
@@ -59,8 +66,28 @@ class CodeModeValidator:
             # Check forbidden imports
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    root_mod = alias.name.split(".")[0]
-                    if root_mod not in cls.ALLOWED_MODULES:
+                    mod_name = alias.name
+                    root_mod = mod_name.split(".")[0]
+                    if root_mod in cls.BANNED_MODULES or mod_name in cls.BANNED_MODULES:
+                        return {
+                            "valid": False,
+                            "stage": "SECURITY_VIOLATION",
+                            "error": f"Importing prohibited module '{mod_name}' is restricted for sandbox safety.",
+                            "line": node.lineno,
+                            "offset": node.col_offset,
+                            "mcp_calls": []
+                        }
+                    if root_mod == "urllib":
+                        if mod_name != "urllib.parse" and not mod_name.startswith("urllib.parse."):
+                            return {
+                                "valid": False,
+                                "stage": "SECURITY_VIOLATION",
+                                "error": f"Importing '{mod_name}' is restricted in Code Mode. Only 'urllib.parse' is permitted from urllib.",
+                                "line": node.lineno,
+                                "offset": node.col_offset,
+                                "mcp_calls": []
+                            }
+                    elif root_mod not in cls.ALLOWED_MODULES and mod_name not in cls.ALLOWED_MODULES:
                         return {
                             "valid": False,
                             "stage": "SECURITY_VIOLATION",
@@ -70,8 +97,39 @@ class CodeModeValidator:
                             "mcp_calls": []
                         }
             elif isinstance(node, ast.ImportFrom):
-                root_mod = (node.module or "").split(".")[0]
-                if root_mod not in cls.ALLOWED_MODULES:
+                full_mod = node.module or ""
+                root_mod = full_mod.split(".")[0]
+                if root_mod in cls.BANNED_MODULES or full_mod in cls.BANNED_MODULES:
+                    return {
+                        "valid": False,
+                        "stage": "SECURITY_VIOLATION",
+                        "error": f"Importing from prohibited module '{full_mod}' is restricted for sandbox safety.",
+                        "line": node.lineno,
+                        "offset": node.col_offset,
+                        "mcp_calls": []
+                    }
+                if root_mod == "urllib":
+                    if full_mod == "urllib":
+                        for alias in node.names:
+                            if alias.name != "parse":
+                                return {
+                                    "valid": False,
+                                    "stage": "SECURITY_VIOLATION",
+                                    "error": f"Importing '{alias.name}' from 'urllib' is restricted in Code Mode. Only 'urllib.parse' is permitted.",
+                                    "line": node.lineno,
+                                    "offset": node.col_offset,
+                                    "mcp_calls": []
+                                }
+                    elif full_mod != "urllib.parse" and not full_mod.startswith("urllib.parse."):
+                        return {
+                            "valid": False,
+                            "stage": "SECURITY_VIOLATION",
+                            "error": f"Importing from '{full_mod}' is restricted in Code Mode. Only 'urllib.parse' is permitted from urllib.",
+                            "line": node.lineno,
+                            "offset": node.col_offset,
+                            "mcp_calls": []
+                        }
+                elif root_mod not in cls.ALLOWED_MODULES and full_mod not in cls.ALLOWED_MODULES:
                     return {
                         "valid": False,
                         "stage": "SECURITY_VIOLATION",

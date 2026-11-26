@@ -1,5 +1,7 @@
 package com.agentplatform.cluster;
 
+import io.lettuce.core.KeyScanCursor;
+import io.lettuce.core.ScanArgs;
 import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.SetArgs;
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -60,16 +62,23 @@ public class RedisClusterConfigStore implements ClusterConfigStore {
     public Map<String, String> getPrefix(String prefix) {
         Map<String, String> results = new HashMap<>();
         try {
-            String pattern = redisKey(prefix) + "*";
-            List<String> keys = syncCommands.keys(pattern);
-            if (keys != null) {
-                for (String k : keys) {
-                    String val = syncCommands.get(k);
-                    if (val != null) {
-                        String cleanKey = k.substring(KEY_PREFIX.length());
-                        results.put(cleanKey, val);
+            ScanArgs scanArgs = ScanArgs.Builder.matches(redisKey(prefix) + "*").limit(250);
+            KeyScanCursor<String> cursor = syncCommands.scan(scanArgs);
+            while (cursor != null) {
+                List<String> keys = cursor.getKeys();
+                if (keys != null && !keys.isEmpty()) {
+                    for (String k : keys) {
+                        String val = syncCommands.get(k);
+                        if (val != null) {
+                            String cleanKey = k.substring(KEY_PREFIX.length());
+                            results.put(cleanKey, val);
+                        }
                     }
                 }
+                if (cursor.isFinished()) {
+                    break;
+                }
+                cursor = syncCommands.scan(cursor, scanArgs);
             }
         } catch (Exception e) {
             log.warn("RedisClusterConfigStore getPrefix failed for prefix {}: {}", prefix, e.getMessage(), e);
@@ -83,7 +92,11 @@ public class RedisClusterConfigStore implements ClusterConfigStore {
         try {
             if (expectedValue == null) {
                 // Assert non-existence: SET NX
-                String res = syncCommands.set(rKey, newValue, SetArgs.Builder.nx());
+                SetArgs args = SetArgs.Builder.nx();
+                if (key.startsWith("evt:dedup:")) {
+                    args.ex(86400); // 24-hour TTL for event deduplication keys to prevent cluster memory exhaustion
+                }
+                String res = syncCommands.set(rKey, newValue, args);
                 return "OK".equalsIgnoreCase(res);
             } else {
                 // Atomic Compare-And-Set via Lua script

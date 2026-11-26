@@ -312,8 +312,14 @@ public class RunLifecycleController {
                 || promptLower.contains("destroy")
                 || promptLower.contains("approve");
 
+        if (isApprovalRequired) {
+            runRepo.updateRunStatus(runId, "WAITING_APPROVAL");
+            checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                    runId, 2, "approval_gate", "{\"state\":\"WAITING_HUMAN_APPROVAL\"}", "[]", Instant.now()));
+        }
+
         boolean temporalStarted = false;
-        if (temporalProvider.isConnected()) {
+        if (!isApprovalRequired && temporalProvider.isConnected()) {
             try {
                 io.temporal.client.WorkflowOptions options = io.temporal.client.WorkflowOptions.newBuilder()
                         .setWorkflowId("agent-run-" + runId)
@@ -361,7 +367,7 @@ public class RunLifecycleController {
                     dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "FAILED", "", e.getMessage(), 0, 10, Map.of());
                 }
             });
-        } else {
+        } else if (!isApprovalRequired) {
             // Local resilient async fallback when Temporal is not connected (e.g. offline dev / unit tests)
             CompletableFuture.runAsync(() -> {
                 try {
@@ -376,10 +382,6 @@ public class RunLifecycleController {
                                 "FAILED", effectivePrompt, "", 0, 10, 0.0, deniedReason, Instant.now(),
                                 Map.of("reason", deniedReason)));
                         dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "FAILED", null, deniedReason, 0, 10, Map.of());
-                    } else if (isApprovalRequired) {
-                        runRepo.updateRunStatus(runId, "WAITING_APPROVAL");
-                        checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
-                                runId, 2, "approval_gate", "{\"state\":\"WAITING_HUMAN_APPROVAL\"}", "[]", Instant.now()));
                     } else {
                         checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
                                 runId, 2, "execution_step", "{\"state\":\"PROCESSING\"}", "[]", Instant.now()));
@@ -454,6 +456,31 @@ public class RunLifecycleController {
                     currentStatus = "WAITING_APPROVAL";
                     pendingApproval = workflow.getPendingApproval();
                     runRepo.updateRunStatus(runId, "WAITING_APPROVAL");
+                } else if ("COMPLETED".equalsIgnoreCase(wfStatus) || "FAILED".equalsIgnoreCase(wfStatus)) {
+                    try {
+                        io.temporal.client.WorkflowStub stub = io.temporal.client.WorkflowStub.fromTyped(workflow);
+                        AgentWorkflow.WorkflowExecutionResult res = stub.getResult(AgentWorkflow.WorkflowExecutionResult.class);
+                        String outcomeStatus = res.status() != null ? res.status() : wfStatus;
+                        String output = res.finalOutput() != null ? res.finalOutput() : "";
+                        int tokens = res.totalTokens();
+                        double cost = tokens * 0.000015;
+                        runRepo.updateRunOutcome(runId, outcomeStatus, output, tokens, 100, cost);
+                        checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                                runId, 3, "temporal_reconciliation", "{\"status\":\"" + outcomeStatus + "\"}", "[]", Instant.now()));
+                        eventPublisher.publishRunResult(new ExecutionEventRecord(
+                                UUID.randomUUID().toString(), runId, r.tenantId(), r.agentName(), r.agentVersion(), r.environment(),
+                                outcomeStatus, r.inputPrompt(), output, tokens, 100, cost, res.failureReason(), Instant.now(),
+                                Map.of()));
+                        Map<String, Object> stateTree = workflow.getStateTreeSnapshot();
+                        dispatchSinksIfConfigured(r.agentName(), r.agentVersion(), runId, r.tenantId(), r.environment(), outcomeStatus, output, res.failureReason(), tokens, 100, stateTree != null ? stateTree : Map.of());
+                    } catch (Exception ex) {
+                        runRepo.updateRunStatus(runId, wfStatus);
+                    }
+                    Optional<RunRepository.RunRecord> updatedOpt = runRepo.getRun(runId);
+                    if (updatedOpt.isPresent()) {
+                        r = updatedOpt.get();
+                        currentStatus = r.status();
+                    }
                 }
             } catch (Exception ignored) {
             }
@@ -763,18 +790,6 @@ public class RunLifecycleController {
                         request.approved(),
                         request.comments(),
                         request.modifiedArguments()
-                ));
-                checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
-                        runId, 3, request.approved() ? "human_approved" : "human_rejected", "{\"approved\":" + request.approved() + ",\"comments\":\""
-                                + (request.comments() != null ? request.comments() : "") + "\",\"modified\":"
-                                + (request.modifiedArguments() != null ? "true" : "false") + "}",
-                        "[]", Instant.now()));
-                String nextStatus = request.approved() ? "APPROVED_RESUMING" : "REJECTED";
-                runRepo.updateRunStatus(runId, nextStatus);
-                return ResponseEntity.ok(new ApprovalResponse(
-                        runId,
-                        nextStatus,
-                        request.approved() ? "Human approval granted; workflow execution resuming." : "Human operator rejected the action."
                 ));
             } catch (Exception e) {
                 log.warn("Failed to submit approval to Temporal for run {}: {}", runId, e.getMessage());
