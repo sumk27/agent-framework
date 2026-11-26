@@ -22,10 +22,26 @@ public record TriggerDef(
     @JsonProperty("visibilityTimeoutSeconds") @Nullable Integer visibilityTimeoutSeconds,
     @JsonProperty("filter") @Nullable String filter, // e.g. JSONPath expression (e.g. "$.amount > 100")
     @JsonProperty("idempotencyKey") @Nullable String idempotencyKey, // JSONPath expression for deduplication (e.g. "$.orderId")
-    @JsonProperty("inputMapping") @Nullable Map<String, Object> inputMapping
+    @JsonProperty("inputMapping") @Nullable Map<String, Object> inputMapping,
+    @JsonProperty("dlqUrl") @Nullable String dlqUrl
 ) {
     public TriggerDef {
         type = (type == null || type.isBlank()) ? "kafka" : type.toLowerCase();
+    }
+
+    public TriggerDef(
+        String type,
+        boolean enabled,
+        @Nullable String topic,
+        @Nullable String consumerGroup,
+        @Nullable String queueUrl,
+        @Nullable String queueName,
+        @Nullable Integer visibilityTimeoutSeconds,
+        @Nullable String filter,
+        @Nullable String idempotencyKey,
+        @Nullable Map<String, Object> inputMapping
+    ) {
+        this(type, enabled, topic, consumerGroup, queueUrl, queueName, visibilityTimeoutSeconds, filter, idempotencyKey, inputMapping, null);
     }
 
     public static TriggerDef kafka(String topic, String consumerGroup, @Nullable String filter, @Nullable String idempotencyKey) {

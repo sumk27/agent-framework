@@ -172,6 +172,32 @@ public class EventIngressService {
                             } catch (Exception e) {
                                 log.warn("Failed to delete SQS message [{}] from queue [{}]: {}", messageId, queueUrl, e.getMessage());
                             }
+                        } else if ("ERROR".equals(outcome.status()) && receiptHandle != null && sqsClient != null) {
+                            if (trigger.dlqUrl() != null && !trigger.dlqUrl().isBlank()) {
+                                try {
+                                    sqsClient.sendMessage(software.amazon.awssdk.services.sqs.model.SendMessageRequest.builder()
+                                            .queueUrl(trigger.dlqUrl())
+                                            .messageBody(body)
+                                            .build());
+                                    sqsClient.deleteMessage(DeleteMessageRequest.builder()
+                                            .queueUrl(queueUrl)
+                                            .receiptHandle(receiptHandle)
+                                            .build());
+                                    log.info("Forwarded poisoned SQS message [{}] to DLQ [{}] and deleted from primary queue", messageId, trigger.dlqUrl());
+                                } catch (Exception ex) {
+                                    log.warn("Failed to forward SQS message [{}] to DLQ [{}]: {}", messageId, trigger.dlqUrl(), ex.getMessage());
+                                }
+                            } else if (outcome.reason() != null && outcome.reason().contains("Failed to parse payload as JSON")) {
+                                try {
+                                    sqsClient.deleteMessage(DeleteMessageRequest.builder()
+                                            .queueUrl(queueUrl)
+                                            .receiptHandle(receiptHandle)
+                                            .build());
+                                    log.warn("Deleted unparseable SQS poison pill [{}] from queue [{}] to prevent starvation", messageId, queueUrl);
+                                } catch (Exception ex) {
+                                    log.warn("Failed to delete unparseable SQS message [{}]: {}", messageId, ex.getMessage());
+                                }
+                            }
                         }
                     }
                 }

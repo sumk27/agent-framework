@@ -354,6 +354,11 @@ public class RunLifecycleController {
                 } catch (Exception e) {
                     log.warn("Temporal workflow observation failed for run {}: {}", runId, e.getMessage());
                     runRepo.updateRunStatus(runId, "FAILED");
+                    eventPublisher.publishRunResult(new ExecutionEventRecord(
+                            UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
+                            "FAILED", effectivePrompt, "", 0, 10, 0.0, e.getMessage(), Instant.now(),
+                            Map.of("sessionId", sessionId, "error", e.getMessage() != null ? e.getMessage() : "Workflow failure")));
+                    dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "FAILED", "", e.getMessage(), 0, 10, Map.of());
                 }
             });
         } else {
@@ -683,6 +688,14 @@ public class RunLifecycleController {
                 } catch (Exception e) {
                     log.warn("Temporal forked workflow observation failed for run {}: {}", forkedRunId, e.getMessage());
                     runRepo.updateRunStatus(forkedRunId, "FAILED");
+                    eventPublisher.publishRunResult(new ExecutionEventRecord(
+                            UUID.randomUUID().toString(), forkedRunId, parent.tenantId(), agentName, parent.agentVersion(), env,
+                            "FAILED", prompt, "", 0, 10, 0.0, e.getMessage(), Instant.now(),
+                            Map.of("parentRunId", parentRunId, "forkMode", finalForkMode, "error", e.getMessage() != null ? e.getMessage() : "Workflow failure")));
+                    dispatchSinksIfConfigured(
+                            agentName, parent.agentVersion(), forkedRunId, parent.tenantId(), env,
+                            "FAILED", "", e.getMessage(), 0, 10,
+                            Map.of("parentRunId", parentRunId, "forkMode", finalForkMode));
                 }
             });
         } else {
