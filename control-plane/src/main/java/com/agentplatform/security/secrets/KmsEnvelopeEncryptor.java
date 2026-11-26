@@ -71,7 +71,16 @@ public class KmsEnvelopeEncryptor {
         // Safe development fallback key
         byte[] defaultDevKey = new byte[32];
         new SecureRandom().nextBytes(defaultDevKey);
-        log.info("Initialized ephemeral in-memory 256-bit KMS Master Key for development environment");
+        String profiles = System.getenv("SPRING_PROFILES_ACTIVE");
+        String clusterEnv = System.getenv("ENVIRONMENT");
+        boolean isCluster = (profiles != null && (profiles.contains("cluster") || profiles.contains("prod")))
+                || (clusterEnv != null && clusterEnv.equalsIgnoreCase("prod"));
+        if (isCluster) {
+            log.error("CRITICAL SECURITY MISCONFIGURATION: PLATFORM_KMS_MASTER_KEY is not configured in cluster/prod mode! "
+                    + "Multi-node deployments must set a persistent 256-bit key in .env to prevent split-key decryption failures.");
+        } else {
+            log.info("Initialized ephemeral in-memory 256-bit KMS Master Key for development environment");
+        }
         return defaultDevKey;
     }
 

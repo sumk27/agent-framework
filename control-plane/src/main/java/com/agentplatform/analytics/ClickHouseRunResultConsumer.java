@@ -79,7 +79,7 @@ public class ClickHouseRunResultConsumer {
     // Materialized in-memory OLAP table for rapid query serving (bounded to prevent heap exhaustion)
     private final ConcurrentLinkedDeque<ExecutionEventRecord> ingestedRecords = new ConcurrentLinkedDeque<>();
     private final ConcurrentLinkedDeque<AgentSnapshotRecord> ingestedSnapshots = new ConcurrentLinkedDeque<>();
-    private final Map<String, List<ExecutionEventRecord>> tenantAgentIndex = new ConcurrentHashMap<>();
+    private final Map<String, ConcurrentLinkedDeque<ExecutionEventRecord>> tenantAgentIndex = new ConcurrentHashMap<>();
 
     public ClickHouseRunResultConsumer() {
         this("http://localhost:8123", "agent_execution_metrics", 100);
@@ -178,10 +178,10 @@ public class ClickHouseRunResultConsumer {
             ingestedRecords.pollFirst();
         }
         String indexKey = record.tenantId() + ":" + record.agentName();
-        List<ExecutionEventRecord> agentRecords = tenantAgentIndex.computeIfAbsent(indexKey, k -> new CopyOnWriteArrayList<>());
+        ConcurrentLinkedDeque<ExecutionEventRecord> agentRecords = tenantAgentIndex.computeIfAbsent(indexKey, k -> new ConcurrentLinkedDeque<>());
         agentRecords.add(record);
         while (agentRecords.size() > MAX_BUFFERED_RECORDS) {
-            agentRecords.remove(0);
+            agentRecords.pollFirst();
         }
 
         flushLock.lock();
@@ -253,7 +253,7 @@ public class ClickHouseRunResultConsumer {
      */
     public Optional<AgentExecutionStats> getAgentStats(String tenantId, String agentName) {
         String indexKey = tenantId + ":" + agentName;
-        List<ExecutionEventRecord> list = tenantAgentIndex.get(indexKey);
+        ConcurrentLinkedDeque<ExecutionEventRecord> list = tenantAgentIndex.get(indexKey);
         if (list == null || list.isEmpty()) {
             return Optional.empty();
         }

@@ -8,6 +8,7 @@ import com.agentplatform.orchestration.hooks.PreInvocationOutcome;
 import com.agentplatform.orchestration.hooks.PreToolOutcome;
 import com.agentplatform.orchestration.hooks.StopOutcome;
 import com.agentplatform.spec.model.HooksConfig;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.common.RetryOptions;
 import io.temporal.workflow.ChildWorkflowOptions;
@@ -701,11 +702,12 @@ public class AgentWorkflowImpl implements AgentWorkflow {
         return isApproved != null;
     }
 
+    private static final ObjectMapper CHECKPOINT_MAPPER = new ObjectMapper();
+
     private void checkpointStep(String runId, int stepIndex, String stepId) {
         if (this.stateTree != null) {
             try {
-                com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-                String snapshotJson = mapper.writeValueAsString(this.stateTree.getSnapshot());
+                String snapshotJson = CHECKPOINT_MAPPER.writeValueAsString(this.stateTree.getSnapshot());
                 activity.recordCheckpoint(new PythonWorkerActivity.StepCheckpointRequest(
                     runId, stepIndex, stepId, snapshotJson
                 ));
