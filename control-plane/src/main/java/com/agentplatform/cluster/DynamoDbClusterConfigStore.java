@@ -56,7 +56,15 @@ public class DynamoDbClusterConfigStore implements ClusterConfigStore {
         this.tableName = tableName;
     }
 
-    private String buildPk() {
+    private String buildPk(String key) {
+        if (key.contains(":")) {
+            String domain = key.substring(0, key.indexOf(':')).toUpperCase();
+            return "CONFIG#" + domain;
+        }
+        if (key.contains(".")) {
+            String domain = key.substring(0, key.indexOf('.')).toUpperCase();
+            return "CONFIG#" + domain;
+        }
         return "CONFIG#CLUSTER";
     }
 
@@ -65,18 +73,20 @@ public class DynamoDbClusterConfigStore implements ClusterConfigStore {
     }
 
     private String tableKey(String key) {
-        return buildPk() + "###" + buildSk(key);
+        return buildPk(key) + "###" + buildSk(key);
     }
 
     @Override
     public Optional<String> get(String key) {
+        String pk = buildPk(key);
+        String sk = buildSk(key);
         if (dynamoDbClient != null) {
             try {
                 GetItemRequest req = GetItemRequest.builder()
                     .tableName(tableName)
                     .key(Map.of(
-                        "PK", AttributeValue.builder().s(buildPk()).build(),
-                        "SK", AttributeValue.builder().s(buildSk(key)).build()
+                        "PK", AttributeValue.builder().s(pk).build(),
+                        "SK", AttributeValue.builder().s(sk).build()
                     ))
                     .build();
                 GetItemResponse resp = dynamoDbClient.getItem(req);
@@ -95,17 +105,19 @@ public class DynamoDbClusterConfigStore implements ClusterConfigStore {
 
     @Override
     public void set(String key, String value) {
+        String pk = buildPk(key);
+        String sk = buildSk(key);
         String tKey = tableKey(key);
         table.compute(tKey, (k, existing) -> {
             long version = existing == null ? 1L : existing.version() + 1;
-            return new DynamoConfigItem(buildPk(), buildSk(key), value, version, Instant.now());
+            return new DynamoConfigItem(pk, sk, value, version, Instant.now());
         });
 
         if (dynamoDbClient != null) {
             try {
                 Map<String, AttributeValue> item = new HashMap<>();
-                item.put("PK", AttributeValue.builder().s(buildPk()).build());
-                item.put("SK", AttributeValue.builder().s(buildSk(key)).build());
+                item.put("PK", AttributeValue.builder().s(pk).build());
+                item.put("SK", AttributeValue.builder().s(sk).build());
                 item.put("Value", AttributeValue.builder().s(value).build());
                 item.put("UpdatedAt", AttributeValue.builder().s(Instant.now().toString()).build());
 
@@ -122,14 +134,16 @@ public class DynamoDbClusterConfigStore implements ClusterConfigStore {
 
     @Override
     public Map<String, String> getPrefix(String prefix) {
+        String pk = buildPk(prefix);
+        String skPrefix = buildSk(prefix);
         if (dynamoDbClient != null) {
             try {
                 QueryRequest req = QueryRequest.builder()
                     .tableName(tableName)
                     .keyConditionExpression("PK = :pk AND begins_with(SK, :skPrefix)")
                     .expressionAttributeValues(Map.of(
-                        ":pk", AttributeValue.builder().s(buildPk()).build(),
-                        ":skPrefix", AttributeValue.builder().s(buildSk(prefix)).build()
+                        ":pk", AttributeValue.builder().s(pk).build(),
+                        ":skPrefix", AttributeValue.builder().s(skPrefix).build()
                     ))
                     .build();
                 QueryResponse resp = dynamoDbClient.query(req);
@@ -146,9 +160,8 @@ public class DynamoDbClusterConfigStore implements ClusterConfigStore {
             }
         }
 
-        String skPrefix = buildSk(prefix);
         return table.values().stream()
-            .filter(item -> item.sk().startsWith(skPrefix))
+            .filter(item -> item.pk().equals(pk) && item.sk().startsWith(skPrefix))
             .collect(Collectors.toMap(
                 item -> item.sk().substring("KEY#".length()),
                 DynamoConfigItem::value
@@ -156,14 +169,16 @@ public class DynamoDbClusterConfigStore implements ClusterConfigStore {
     }
 
     @Override
-    public boolean compareAndSet(String key, String expectedValue, String newValue) {
+    public boolean compareAndSet(String key, @Nullable String expectedValue, String newValue) {
+        String pk = buildPk(key);
+        String sk = buildSk(key);
         String tKey = tableKey(key);
 
         if (dynamoDbClient != null) {
             try {
                 Map<String, AttributeValue> item = new HashMap<>();
-                item.put("PK", AttributeValue.builder().s(buildPk()).build());
-                item.put("SK", AttributeValue.builder().s(buildSk(key)).build());
+                item.put("PK", AttributeValue.builder().s(pk).build());
+                item.put("SK", AttributeValue.builder().s(sk).build());
                 item.put("Value", AttributeValue.builder().s(newValue).build());
                 item.put("UpdatedAt", AttributeValue.builder().s(Instant.now().toString()).build());
 
@@ -181,12 +196,14 @@ public class DynamoDbClusterConfigStore implements ClusterConfigStore {
 
                 dynamoDbClient.putItem(builder.build());
                 // Update local cache on successful CAS
-                table.put(tKey, new DynamoConfigItem(buildPk(), buildSk(key), newValue, 1L, Instant.now()));
+                table.put(tKey, new DynamoConfigItem(pk, sk, newValue, 1L, Instant.now()));
                 return true;
             } catch (ConditionalCheckFailedException e) {
                 return false;
             } catch (Exception e) {
-                log.debug("DynamoDB compareAndSet error: {}, falling back to local lock", e.getMessage());
+                log.warn("DynamoDB compareAndSet error for key {}: {}", key, e.getMessage());
+                // In distributed cluster mode, never fall back to JVM-local lock to avoid split-brain
+                return false;
             }
         }
 
@@ -197,13 +214,13 @@ public class DynamoDbClusterConfigStore implements ClusterConfigStore {
                 if (existing != null) {
                     return false;
                 }
-                table.put(tKey, new DynamoConfigItem(buildPk(), buildSk(key), newValue, 1L, Instant.now()));
+                table.put(tKey, new DynamoConfigItem(pk, sk, newValue, 1L, Instant.now()));
                 return true;
             } else {
                 if (existing == null || !existing.value().equals(expectedValue)) {
                     return false;
                 }
-                table.put(tKey, new DynamoConfigItem(buildPk(), buildSk(key), newValue, existing.version() + 1, Instant.now()));
+                table.put(tKey, new DynamoConfigItem(pk, sk, newValue, existing.version() + 1, Instant.now()));
                 return true;
             }
         }
@@ -211,14 +228,16 @@ public class DynamoDbClusterConfigStore implements ClusterConfigStore {
 
     @Override
     public void delete(String key) {
+        String pk = buildPk(key);
+        String sk = buildSk(key);
         table.remove(tableKey(key));
         if (dynamoDbClient != null) {
             try {
                 dynamoDbClient.deleteItem(DeleteItemRequest.builder()
                     .tableName(tableName)
                     .key(Map.of(
-                        "PK", AttributeValue.builder().s(buildPk()).build(),
-                        "SK", AttributeValue.builder().s(buildSk(key)).build()
+                        "PK", AttributeValue.builder().s(pk).build(),
+                        "SK", AttributeValue.builder().s(sk).build()
                     ))
                     .build());
             } catch (Exception e) {

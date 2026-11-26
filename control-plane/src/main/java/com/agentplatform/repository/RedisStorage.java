@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Distributed Redis Storage implementation of AgentRepository, RunRepository, and CheckpointStore.
@@ -42,6 +43,10 @@ public class RedisStorage implements PlatformStorage {
 
     private String specVersionsKey(String tenantId, String agentName) {
         return "storage:spec_versions:" + tenantId + ":" + agentName;
+    }
+
+    private String specAgentsKey(String tenantId) {
+        return "storage:spec_agents:" + tenantId;
     }
 
     private String runKey(String runId) {
@@ -93,11 +98,37 @@ public class RedisStorage implements PlatformStorage {
 
     @Override
     public List<AgentSpec> listActiveByEnvironment(String tenantId, String environment) {
+        try {
+            List<AgentSpec> all = listAllSpecs(tenantId);
+            if (!all.isEmpty()) {
+                return all.stream()
+                    .filter(s -> environment.equalsIgnoreCase(s.metadata().environment()))
+                    .toList();
+            }
+        } catch (Exception e) {
+            log.warn("RedisStorage listActiveByEnvironment failed for tenant {}: {}", tenantId, e.getMessage());
+        }
         return localFallback.listActiveByEnvironment(tenantId, environment);
     }
 
     @Override
     public List<AgentSpec> listAllSpecs(String tenantId) {
+        try {
+            Set<String> agentNames = syncCommands.smembers(specAgentsKey(tenantId));
+            if (agentNames != null && !agentNames.isEmpty()) {
+                List<AgentSpec> specs = new ArrayList<>();
+                for (String agentName : agentNames) {
+                    List<String> versions = syncCommands.lrange(specVersionsKey(tenantId, agentName), -1, -1);
+                    if (versions != null && !versions.isEmpty()) {
+                        String latestVersion = versions.get(0);
+                        getSpec(tenantId, agentName, latestVersion).ifPresent(specs::add);
+                    }
+                }
+                return specs;
+            }
+        } catch (Exception e) {
+            log.warn("RedisStorage listAllSpecs failed for tenant {}: {}", tenantId, e.getMessage());
+        }
         return localFallback.listAllSpecs(tenantId);
     }
 
@@ -108,6 +139,7 @@ public class RedisStorage implements PlatformStorage {
             String yaml = SpecParser.toYaml(spec);
             syncCommands.set(specKey(tenantId, spec.metadata().name(), spec.metadata().version()), yaml);
             syncCommands.rpush(specVersionsKey(tenantId, spec.metadata().name()), spec.metadata().version());
+            syncCommands.sadd(specAgentsKey(tenantId), spec.metadata().name());
         } catch (Exception e) {
             log.warn("RedisStorage saveSpec failed for {}: {}", spec.metadata().name(), e.getMessage());
         }
