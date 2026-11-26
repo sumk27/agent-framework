@@ -5,6 +5,7 @@ import {
   ExternalLink,
   ChevronDown,
   Layers,
+  BookOpen,
   Database,
   Server,
   Cpu,
@@ -20,7 +21,7 @@ import { UserProfile, AgentDefinition } from '../api/agents';
 import { useClusterHealth } from '../hooks/useClusterHealth';
 import { cn } from '../lib/utils';
 
-export type MainSection = 'agents' | 'models-mcps' | 'rag' | 'cluster' | 'users';
+export type MainSection = 'agents' | 'skills' | 'models-mcps' | 'rag' | 'cluster' | 'users';
 
 interface HeaderProps {
   currentSection: MainSection;
@@ -69,6 +70,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const navItems: { id: MainSection; label: string; icon: React.ReactNode }[] = [
     { id: 'agents', label: 'Agents', icon: <Layers className="w-3.5 h-3.5" /> },
+    { id: 'skills', label: 'Skills & Plugins', icon: <BookOpen className="w-3.5 h-3.5" /> },
     { id: 'models-mcps', label: 'Models & MCPs', icon: <Cpu className="w-3.5 h-3.5" /> },
     { id: 'rag', label: 'Knowledge', icon: <Database className="w-3.5 h-3.5" /> },
     { id: 'cluster', label: 'Cluster', icon: <Server className="w-3.5 h-3.5" /> },

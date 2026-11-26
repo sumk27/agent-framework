@@ -530,5 +530,44 @@ export interface NotificationTestResponse {
   message: string;
 }
 
+// =========================================================================
+// Open Standard Skills & Plugins Types (Mode 1 & Mode 2 Duality)
+// =========================================================================
+
+export interface SkillDef {
+  name: string;
+  description: string;
+  instructions: string;
+  tools: string[];
+  triggers?: any[];
+  modelClass?: string | null;
+  scripts?: Record<string, string>;
+  references?: Record<string, string>;
+  tags: string[];
+  version: string;
+  author?: string | null;
+  pluginName?: string | null;
+  parametersSchema?: Record<string, any>;
+}
+
+export interface AgentCompilationOptions {
+  environment?: string;
+  ownerGroup?: string;
+  modelProvider?: string;
+  modelName?: string;
+  temperature?: number;
+  maxTokens?: number;
+  additionalTriggers?: any[];
+  additionalSinks?: any[];
+  executionMode?: string;
+}
+
+export interface ImportSkillRequest {
+  content: string;
+  name?: string;
+  pluginName?: string;
+}
+
+
 
 

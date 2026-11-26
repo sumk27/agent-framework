@@ -38,6 +38,9 @@ import {
   TokenExchangeRequest,
   NotificationChannelDef,
   NotificationTestResponse,
+  SkillDef,
+  AgentCompilationOptions,
+  ImportSkillRequest,
 } from './types';
 import { AgentDefinition } from './agents';
 
@@ -1015,6 +1018,101 @@ export class ApiClient {
       throw new Error(`Failed to test notification channel (${res.status}): ${err}`);
     }
     return res.json();
+  }
+
+  // -----------------------------------------------------------------------
+  // Open Standard Skills & Plugins Management (Mode 1 & Mode 2 Duality)
+  // -----------------------------------------------------------------------
+
+  static async listSkills(query?: string): Promise<SkillDef[]> {
+    const q = query ? `?q=${encodeURIComponent(query)}` : '';
+    const res = await fetch(`${BASE_URL}/v1/skills${q}`, {
+      headers: ApiClient.getAuthHeaders(),
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to list skills (${res.status}): ${err}`);
+    }
+    return res.json();
+  }
+
+  static async getSkill(name: string): Promise<SkillDef> {
+    const res = await fetch(`${BASE_URL}/v1/skills/${encodeURIComponent(name)}`, {
+      headers: ApiClient.getAuthHeaders(),
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to get skill (${res.status}): ${err}`);
+    }
+    return res.json();
+  }
+
+  static async getSkillRaw(name: string): Promise<string> {
+    const res = await fetch(`${BASE_URL}/v1/skills/${encodeURIComponent(name)}/raw`, {
+      headers: ApiClient.getAuthHeaders(),
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to get raw skill (${res.status}): ${err}`);
+    }
+    return res.text();
+  }
+
+  static async importSkill(req: ImportSkillRequest): Promise<SkillDef> {
+    const res = await fetch(`${BASE_URL}/v1/skills/import`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...ApiClient.getAuthHeaders(),
+      },
+      body: JSON.stringify(req),
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to import skill (${res.status}): ${err}`);
+    }
+    return res.json();
+  }
+
+  static async promoteSkillToAgent(
+    name: string,
+    tenantId = 'default-tenant',
+    options?: AgentCompilationOptions
+  ): Promise<any> {
+    const res = await fetch(
+      `${BASE_URL}/v1/skills/${encodeURIComponent(name)}/promote?tenant=${encodeURIComponent(tenantId)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...ApiClient.getAuthHeaders(),
+        },
+        body: options ? JSON.stringify(options) : '{}',
+      }
+    );
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to promote skill to agent (${res.status}): ${err}`);
+    }
+    return res.json();
+  }
+
+  static async exportAgentToSkill(
+    agentName: string,
+    tenantId = 'default-tenant',
+    version = '1.0.0'
+  ): Promise<string> {
+    const res = await fetch(
+      `${BASE_URL}/v1/skills/export-agent/${encodeURIComponent(agentName)}?tenant=${encodeURIComponent(tenantId)}&version=${encodeURIComponent(version)}`,
+      {
+        headers: ApiClient.getAuthHeaders(),
+      }
+    );
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Failed to export agent to skill (${res.status}): ${err}`);
+    }
+    return res.text();
   }
 
   static logout(): void {

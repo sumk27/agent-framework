@@ -4,6 +4,7 @@ import { AgentListView } from './views/AgentListView';
 import { AgentWorkspaceView } from './views/AgentWorkspaceView';
 import { RAGExplorerView } from './views/RAGExplorerView';
 import { ClusterView } from './views/ClusterView';
+import { SkillsCatalogView } from './views/SkillsCatalogView';
 import { ModelsMcpsRegistryView } from './views/ModelsMcpsRegistryView';
 import { UserManagementView } from './views/UserManagementView';
 import { LoginView } from './views/LoginView';
@@ -286,6 +287,19 @@ export const AppContent: React.FC = () => {
               currentUser={currentUser}
             />
           )
+        )}
+
+        {currentSection === 'skills' && (
+          <SkillsCatalogView
+            currentUser={currentUser}
+            onPromoteSuccess={(newAgent) => {
+              loadAgentsFromBackend();
+              if (newAgent?.metadata?.name) {
+                setSelectedAgentId(newAgent.metadata.name);
+                setCurrentSection('agents');
+              }
+            }}
+          />
         )}
 
         {currentSection === 'models-mcps' && (
