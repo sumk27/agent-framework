@@ -100,6 +100,9 @@ public final class SpecParser {
             if (step.directTool() != null && !step.directTool().isBlank()) {
                 continue; // Direct tool step executes deterministic tool without an LLM modelClass
             }
+            if (step.subagent() != null && !step.subagent().isBlank()) {
+                continue; // Subagent step delegates to child workflow without a local LLM modelClass
+            }
             if (step.modelClass() == null || !spec.modelClasses().containsKey(step.modelClass())) {
                 throw new SpecValidationException(String.format(
                     "Step '%s' references undeclared modelClass '%s'. Declared classes: %s",

@@ -294,7 +294,12 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
                     s.directTool(),
                     s.branchRoutes(),
                     s.maxRetries(),
-                    s.onExceeded()
+                    s.onExceeded(),
+                    s.subagent(),
+                    s.subagentInput(),
+                    s.sharedMemoryMount(),
+                    s.onError(),
+                    s.historyMode()
                 ));
             }
         }
@@ -312,13 +317,22 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
             maxTurns = spec.compaction().maxTurns();
         }
 
+        int maxTransitions = (spec.maxStepTransitions() != null && spec.maxStepTransitions() > 0) ? spec.maxStepTransitions() : 30;
+        int maxDepth = (spec.subagents() != null && spec.subagents().maxDepth() != null && spec.subagents().maxDepth() > 0)
+            ? spec.subagents().maxDepth() : 3;
+        List<String> allowedSubagents = (spec.subagents() != null && spec.subagents().allowed() != null)
+            ? spec.subagents().allowed() : List.of();
+
         return new AgentPlan(
             spec.metadata().name(),
             spec.metadata().version(),
             spec.instructions() != null ? spec.instructions() : "",
             stepPlans,
             approvals,
-            maxTurns
+            maxTurns,
+            maxTransitions,
+            maxDepth,
+            allowedSubagents
         );
     }
 

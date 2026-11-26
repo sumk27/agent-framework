@@ -159,7 +159,8 @@ public class AgentSchedulerService {
                     temporalProvider.client().newWorkflowStub(com.agentplatform.orchestration.workflow.AgentWorkflow.class, options);
                 io.temporal.client.WorkflowClient.start(
                     workflow::runAgent,
-                    runId, agentName, prompt, "prod", "scheduler", ""
+                    runId, agentName, prompt, "prod", "scheduler",
+                    com.agentplatform.orchestration.workflow.AgentWorkflow.ExecutionContext.root()
                 );
             } catch (Exception e) {
                 log.warn("Failed to dispatch scheduled run to Temporal: {}", e.getMessage());

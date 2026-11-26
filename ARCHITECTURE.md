@@ -252,6 +252,39 @@ To support resilient generator $\leftrightarrow$ critic feedback loops while pre
 - **Architectural State Isolation**:
   - Complex data loops and multi-state branches are isolated via **Child Workflows / Subagents**, keeping Temporal workflow histories compact, preventing partial-failure clobbering, and avoiding signal collisions on Human-in-the-Loop approvals.
 
+---
+
+## 13. Enterprise Subagents, Child Workflows & Shared Memory Mounts
+
+To support complex multi-department workflows without monolithic agent bloat or context window contamination:
+
+- **Temporal Child Workflow Execution (`subagent`)**:
+  - A DAG step can delegate execution to a specialized subagent via `subagent: <target-agent>`.
+  - Spawns an isolated Temporal Child Workflow with its own distinct `AgentSpec`, dedicated system prompt, restricted tool whitelist, model tier (e.g. `FAST_CHEAP` for extraction vs. `REASONING_FLAGSHIP` for the parent), and independent Temporal event history.
+  - Context isolation: Only the subagent's final output summary is returned to the parent; intermediate turns (e.g., 20 reasoning turns, 50k tokens) do not contaminate the parent's context window.
+
+- **Configurable Recursion Depth & Call-Stack Cycle Breakers**:
+  - `subagents.maxDepth`: Configurable ceiling (default `3`, configurable in `AgentSpec`). Prevents runaway recursive subagent chains ($A \to B \to C \to \dots$).
+  - Call-stack cycle detector: Propagates `callStack: ["parent-agent", "billing-agent"]` across child workflow stubs. Blocks cyclic invocations ($A \to B \to A$) with `SUBAGENT_CYCLE_DETECTED`.
+  - RBAC subagent whitelist: Enforces `allowedSubagents` in `AgentSpec` to prevent unauthorized cross-agent delegation.
+
+- **Cross-Agent Shared Memory Mounts (`sharedMemoryMount`)**:
+  - Integrates directly with `AgentMemoryStore` (Redis blackboard) and `MemoryRBACService`.
+  - Steps declare `sharedMemoryMount: "case-file/{{ context.runId }}"` to mount shared domain blackboards (the "Case File" pattern).
+  - Subagents in Python Code Mode automatically access `memory.shared["case-file/..."]` with group-level isolation and immutable `ReadOnlyDict` guarantees.
+  - Every update logs an immutable snapshot tagged with `updatedByRunId = childRunId` for SOC2/GDPR compliance auditing.
+
+- **Step-Level Failure Fallbacks (`onError`) & Error Context Propagation**:
+  - If a subagent, direct tool, or model step fails after exhausting `maxRetries`, execution transitions to a designated error handling step (`onError: <fallback-step>`) rather than fatally crashing the entire workflow.
+  - Automatically records `steps.<stepId>.status = "FAILED"` and `steps.<stepId>.error = "<error-details>"` in `StateTree`.
+  - Feeds error context into the prompt of the fallback step (`[Step <stepId> Error]: <error-details>`), allowing self-healing recovery or human notification.
+
+- **Configurable Step Execution History (`historyMode`)**:
+  - When steps are executed multiple times (via loops or retries):
+    - `historyMode: "latest"` (default): `steps.<stepId>.output` returns the latest execution output, while `iterations` preserves an audit array of all previous attempts.
+    - `historyMode: "append"`: `steps.<stepId>.output` accumulates all outputs into a chronological list.
+
+
 
 
 

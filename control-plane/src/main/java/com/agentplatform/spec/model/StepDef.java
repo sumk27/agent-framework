@@ -14,6 +14,10 @@ import java.util.Map;
  *   - Step-level model and temperature overrides
  *   - Structured output schemas
  *   - Dynamic branching and fast-close early exit routing
+ *   - Guarded feedback loops with bounded retries (maxRetries & onExceeded)
+ *   - Subagent / Child Workflow delegation (subagent, subagentInput, sharedMemoryMount)
+ *   - Failure routing & error escalation (onError)
+ *   - Configurable execution history mode (historyMode: latest vs append)
  */
 public record StepDef(
     @NotBlank
@@ -66,7 +70,27 @@ public record StepDef(
 
     @JsonProperty("onExceeded")
     @Nullable
-    String onExceeded
+    String onExceeded,
+
+    @JsonProperty("subagent")
+    @Nullable
+    String subagent,
+
+    @JsonProperty("subagentInput")
+    @Nullable
+    String subagentInput,
+
+    @JsonProperty("sharedMemoryMount")
+    @Nullable
+    String sharedMemoryMount,
+
+    @JsonProperty("onError")
+    @Nullable
+    String onError,
+
+    @JsonProperty("historyMode")
+    @Nullable
+    String historyMode
 ) {
     public StepDef(
         String id,
@@ -75,7 +99,7 @@ public record StepDef(
         List<String> tools,
         int timeoutSeconds
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, null, null, null, null, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -87,7 +111,7 @@ public record StepDef(
         @Nullable Map<String, Object> outputSchema,
         @Nullable String next
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, null, null, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -100,7 +124,7 @@ public record StepDef(
         @Nullable String next,
         @Nullable Double temperature
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, null, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -115,7 +139,7 @@ public record StepDef(
         @Nullable String directTool,
         @Nullable Map<String, String> branchRoutes
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, null, null, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -132,7 +156,37 @@ public record StepDef(
         @Nullable String toolChoice,
         @Nullable Boolean parallelToolCalls
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, toolChoice, parallelToolCalls, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, toolChoice, parallelToolCalls, null, null, null, null, null, null, null);
+    }
+
+    public StepDef(
+        String id,
+        String modelClass,
+        @Nullable String systemPrompt,
+        List<String> tools,
+        int timeoutSeconds,
+        @Nullable Map<String, Object> outputSchema,
+        @Nullable String next,
+        @Nullable Double temperature,
+        @Nullable String directTool,
+        @Nullable Map<String, String> branchRoutes,
+        @Nullable String toolChoice,
+        @Nullable Boolean parallelToolCalls,
+        @Nullable Integer maxRetries,
+        @Nullable String onExceeded
+    ) {
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, toolChoice, parallelToolCalls, maxRetries, onExceeded, null, null, null, null, null);
+    }
+
+    public static StepDef subagent(
+        String id,
+        String subagent,
+        @Nullable String subagentInput,
+        @Nullable String sharedMemoryMount,
+        @Nullable String next,
+        @Nullable String onError
+    ) {
+        return new StepDef(id, null, null, List.of(), 60, null, next, null, null, null, null, null, null, null, subagent, subagentInput, sharedMemoryMount, onError, "latest");
     }
 
     public StepDef {
@@ -141,5 +195,6 @@ public record StepDef(
         outputSchema = outputSchema == null ? null : Map.copyOf(outputSchema);
         branchRoutes = branchRoutes == null ? null : Map.copyOf(branchRoutes);
         parallelToolCalls = parallelToolCalls == null ? Boolean.TRUE : parallelToolCalls;
+        historyMode = (historyMode == null || historyMode.isBlank()) ? "latest" : historyMode.toLowerCase();
     }
 }

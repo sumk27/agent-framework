@@ -24,7 +24,12 @@ public interface PythonWorkerActivity {
         @Nullable String directTool,
         @Nullable Map<String, String> branchRoutes,
         @Nullable Integer maxRetries,
-        @Nullable String onExceeded
+        @Nullable String onExceeded,
+        @Nullable String subagent,
+        @Nullable String subagentInput,
+        @Nullable String sharedMemoryMount,
+        @Nullable String onError,
+        @Nullable String historyMode
     ) {
         public StepPlan(
             String stepId,
@@ -35,7 +40,7 @@ public interface PythonWorkerActivity {
             @Nullable Map<String, Object> outputSchema,
             @Nullable String nextStepId
         ) {
-            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, null, null, null, null);
+            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, null, null, null, null, null, null, null, null, "latest");
         }
 
         public StepPlan(
@@ -49,7 +54,23 @@ public interface PythonWorkerActivity {
             @Nullable String directTool,
             @Nullable Map<String, String> branchRoutes
         ) {
-            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, directTool, branchRoutes, null, null);
+            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, directTool, branchRoutes, null, null, null, null, null, null, "latest");
+        }
+
+        public StepPlan(
+            String stepId,
+            String modelClass,
+            @Nullable String systemPrompt,
+            List<String> tools,
+            @Nullable Double temperature,
+            @Nullable Map<String, Object> outputSchema,
+            @Nullable String nextStepId,
+            @Nullable String directTool,
+            @Nullable Map<String, String> branchRoutes,
+            @Nullable Integer maxRetries,
+            @Nullable String onExceeded
+        ) {
+            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, directTool, branchRoutes, maxRetries, onExceeded, null, null, null, null, "latest");
         }
     }
 
@@ -59,8 +80,22 @@ public interface PythonWorkerActivity {
         String instructions,
         List<StepPlan> steps,
         Map<String, Boolean> toolApprovalRequirements,
-        int maxTurns
-    ) {}
+        int maxTurns,
+        int maxStepTransitions,
+        int maxSubagentDepth,
+        List<String> allowedSubagents
+    ) {
+        public AgentPlan(
+            String agentName,
+            String version,
+            String instructions,
+            List<StepPlan> steps,
+            Map<String, Boolean> toolApprovalRequirements,
+            int maxTurns
+        ) {
+            this(agentName, version, instructions, steps, toolApprovalRequirements, maxTurns, 30, 3, List.of());
+        }
+    }
 
     record SchemaValidationResult(
         boolean valid,
@@ -102,6 +137,12 @@ public interface PythonWorkerActivity {
     ) {}
 
     @ActivityMethod
+    StepExecutionResult executeModelStep(StepExecutionRequest request);
+
+    @ActivityMethod
+    ToolExecutionResult executeTool(ToolExecutionRequest request);
+
+    @ActivityMethod
     default AgentPlan loadAgentPlan(String agentName, String environment) {
         return new AgentPlan(
             agentName,
@@ -117,10 +158,4 @@ public interface PythonWorkerActivity {
     default SchemaValidationResult validateStepOutput(Map<String, Object> outputSchema, String content) {
         return new SchemaValidationResult(true, List.of(), "");
     }
-
-    @ActivityMethod
-    StepExecutionResult executeModelStep(StepExecutionRequest request);
-
-    @ActivityMethod
-    ToolExecutionResult executeTool(ToolExecutionRequest request);
 }

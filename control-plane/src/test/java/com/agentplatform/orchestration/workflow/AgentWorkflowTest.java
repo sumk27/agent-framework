@@ -500,4 +500,248 @@ class AgentWorkflowTest {
         // Initial run + 1 retry = 2 reviewer calls
         assertThat(reviewerCalls.get()).isEqualTo(2);
     }
+
+    @Test
+    @DisplayName("Subagent Child Workflow: Parent successfully spawns subagent, aggregates tokens, and maps output into StateTree")
+    void testSubagentChildWorkflowExecution() {
+        PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
+            @Override
+            public AgentPlan loadAgentPlan(String agentName, String environment) {
+                if ("parent-agent".equals(agentName)) {
+                    StepPlan s1 = new StepPlan(
+                        "call_sub", "FAST_CHEAP", null, List.of(), 0.0, null, "synthesize",
+                        null, null, null, null, "fraud-subagent", "Investigate account ACC_789", "case-file/ACC_789", null, "latest"
+                    );
+                    StepPlan s2 = new StepPlan("synthesize", "FAST_CHEAP", "Summarize findings", List.of(), 0.0, null, "END");
+                    return new AgentPlan("parent-agent", "1.0.0", "Main orchestrator", List.of(s1, s2), Map.of(), 10, 30, 3, List.of("fraud-subagent"));
+                } else if ("fraud-subagent".equals(agentName)) {
+                    StepPlan subStep = new StepPlan("investigate", "FAST_CHEAP", "Audit transactions", List.of(), 0.0, null, "END");
+                    return new AgentPlan("fraud-subagent", "1.0.0", "Fraud specialist", List.of(subStep), Map.of(), 10, 30, 3, List.of());
+                }
+                return new AgentPlan(agentName, "1.0.0", "", List.of(), Map.of(), 10);
+            }
+
+            @Override
+            public StepExecutionResult executeModelStep(StepExecutionRequest request) {
+                if ("fraud-subagent".equals(request.agentName())) {
+                    return new StepExecutionResult(
+                        true, "{\"fraudRisk\": \"CRITICAL\", \"confidence\": 0.99}", false, "", Map.of(), 45
+                    );
+                } else if ("parent-agent".equals(request.agentName())) {
+                    return new StepExecutionResult(
+                        true, "Decision: Account frozen due to critical fraud risk.", false, "", Map.of(), 25
+                    );
+                }
+                return new StepExecutionResult(false, "", false, "", Map.of(), 0);
+            }
+
+            @Override
+            public ToolExecutionResult executeTool(ToolExecutionRequest request) {
+                return new ToolExecutionResult(true, "OK", "", 10L);
+            }
+        };
+
+        AgentWorkflowImpl workflow = new AgentWorkflowImpl(new HookExecutionEngine(), HooksConfig.empty(), mockActivity);
+        AgentWorkflow.WorkflowExecutionResult result = workflow.runAgent(
+            "run-parent-1", "parent-agent", "Check account ACC_789", "prod", "user1", "tok"
+        );
+
+        assertThat(result.status()).isEqualTo("COMPLETED");
+        assertThat(result.finalOutput()).contains("Account frozen due to critical fraud risk");
+        assertThat(result.totalTokens()).isEqualTo(70); // 45 (child) + 25 (parent)
+
+        Map<String, Object> stateSnapshot = workflow.getStateTreeSnapshot();
+        assertThat(stateSnapshot).containsKey("steps");
+        Map<?, ?> stepsMap = (Map<?, ?>) stateSnapshot.get("steps");
+        Map<?, ?> subStepData = (Map<?, ?>) stepsMap.get("call_sub");
+        assertThat(subStepData).isNotNull();
+        assertThat(subStepData.get("status")).isEqualTo("COMPLETED");
+        assertThat(subStepData.get("executionCount")).isEqualTo(1);
+        Map<?, ?> parsedOutput = (Map<?, ?>) subStepData.get("output");
+        assertThat(parsedOutput.get("fraudRisk")).isEqualTo("CRITICAL");
+    }
+
+    @Test
+    @DisplayName("Subagent Depth Limit: Invocations beyond maxSubagentDepth are rejected with depth exceeded error")
+    void testSubagentRecursionDepthLimitExceeded() {
+        PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
+            @Override
+            public AgentPlan loadAgentPlan(String agentName, String environment) {
+                StepPlan s1 = new StepPlan(
+                    "recurse", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
+                    null, null, null, null, "child-agent", "Go deeper", null, null, "latest"
+                );
+                // Depth ceiling set to 1: only root agent allowed, child cannot invoke further subagents
+                return new AgentPlan(agentName, "1.0.0", "", List.of(s1), Map.of(), 10, 30, 1, List.of("child-agent"));
+            }
+
+            @Override
+            public StepExecutionResult executeModelStep(StepExecutionRequest request) {
+                return new StepExecutionResult(true, "OK", false, "", Map.of(), 10);
+            }
+
+            @Override
+            public ToolExecutionResult executeTool(ToolExecutionRequest request) {
+                return new ToolExecutionResult(true, "OK", "", 10L);
+            }
+        };
+
+        AgentWorkflowImpl workflow = new AgentWorkflowImpl(new HookExecutionEngine(), HooksConfig.empty(), mockActivity);
+        AgentWorkflow.WorkflowExecutionResult result = workflow.runAgent(
+            "run-depth-1", "root-agent", "Start delegation", "prod", "user1",
+            new AgentWorkflow.ExecutionContext(1, List.of("root-agent"), null, "")
+        );
+
+        assertThat(result.status()).isEqualTo("FAILED");
+        assertThat(result.failureReason()).contains("Subagent depth limit exceeded");
+    }
+
+    @Test
+    @DisplayName("Subagent Cycle Detection: Agent A -> Agent B -> Agent A cycle is detected and blocked")
+    void testSubagentCycleDetection() {
+        PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
+            @Override
+            public AgentPlan loadAgentPlan(String agentName, String environment) {
+                StepPlan s1 = new StepPlan(
+                    "cycle_step", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
+                    null, null, null, null, "agent-a", "Delegate back to A", null, null, "latest"
+                );
+                return new AgentPlan(agentName, "1.0.0", "", List.of(s1), Map.of(), 10, 30, 5, List.of("agent-a"));
+            }
+
+            @Override
+            public StepExecutionResult executeModelStep(StepExecutionRequest request) {
+                return new StepExecutionResult(true, "OK", false, "", Map.of(), 10);
+            }
+
+            @Override
+            public ToolExecutionResult executeTool(ToolExecutionRequest request) {
+                return new ToolExecutionResult(true, "OK", "", 10L);
+            }
+        };
+
+        AgentWorkflowImpl workflow = new AgentWorkflowImpl(new HookExecutionEngine(), HooksConfig.empty(), mockActivity);
+        AgentWorkflow.WorkflowExecutionResult result = workflow.runAgent(
+            "run-cycle-1", "agent-b", "Call agent A", "prod", "user1",
+            new AgentWorkflow.ExecutionContext(1, List.of("agent-a"), null, "")
+        );
+
+        assertThat(result.status()).isEqualTo("FAILED");
+        assertThat(result.failureReason()).contains("Subagent cycle detected: target 'agent-a' is already in active call stack");
+    }
+
+    @Test
+    @DisplayName("Subagent RBAC: Invocation of subagent not in allowedSubagents whitelist is rejected")
+    void testSubagentAllowedWhitelistRBAC() {
+        PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
+            @Override
+            public AgentPlan loadAgentPlan(String agentName, String environment) {
+                StepPlan s1 = new StepPlan(
+                    "unauthorized_call", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
+                    null, null, null, null, "crypto-payment-agent", "Pay 10 BTC", null, null, "latest"
+                );
+                // Only "summarizer" is allowed; crypto-payment-agent is forbidden!
+                return new AgentPlan(agentName, "1.0.0", "", List.of(s1), Map.of(), 10, 30, 3, List.of("summarizer"));
+            }
+
+            @Override
+            public StepExecutionResult executeModelStep(StepExecutionRequest request) {
+                return new StepExecutionResult(true, "OK", false, "", Map.of(), 10);
+            }
+
+            @Override
+            public ToolExecutionResult executeTool(ToolExecutionRequest request) {
+                return new ToolExecutionResult(true, "OK", "", 10L);
+            }
+        };
+
+        AgentWorkflowImpl workflow = new AgentWorkflowImpl(new HookExecutionEngine(), HooksConfig.empty(), mockActivity);
+        AgentWorkflow.WorkflowExecutionResult result = workflow.runAgent(
+            "run-rbac-1", "support-agent", "Pay client", "prod", "user1", "tok"
+        );
+
+        assertThat(result.status()).isEqualTo("FAILED");
+        assertThat(result.failureReason()).contains("Subagent invocation denied: target 'crypto-payment-agent' is not permitted in allowedSubagents whitelist");
+    }
+
+    @Test
+    @DisplayName("Step onError Routing: Step failure transitions to onError step and passes error context to next layer")
+    void testStepOnErrorRoutingOnFailure() {
+        AtomicInteger fallbackCalls = new AtomicInteger(0);
+
+        PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
+            @Override
+            public AgentPlan loadAgentPlan(String agentName, String environment) {
+                StepPlan s1 = new StepPlan(
+                    "risky_step", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
+                    "failing_payment_gateway", null, null, null, null, null, null, "fallback_step", "latest"
+                );
+                StepPlan s2 = new StepPlan("fallback_step", "FAST_CHEAP", "Handle failure", List.of(), 0.0, null, "END");
+                return new AgentPlan(agentName, "1.0.0", "", List.of(s1, s2), Map.of(), 10);
+            }
+
+            @Override
+            public StepExecutionResult executeModelStep(StepExecutionRequest request) {
+                if ("fallback_step".equals(request.stepId())) {
+                    fallbackCalls.incrementAndGet();
+                    return new StepExecutionResult(true, "Safely routed to fallback step: " + request.fullPrompt(), false, "", Map.of(), 15);
+                }
+                return new StepExecutionResult(false, "", false, "", Map.of(), 0);
+            }
+
+            @Override
+            public ToolExecutionResult executeTool(ToolExecutionRequest request) {
+                if ("failing_payment_gateway".equals(request.toolName())) {
+                    return new ToolExecutionResult(false, null, "Payment upstream 503 Service Unavailable", 50L);
+                }
+                return new ToolExecutionResult(true, "OK", "", 10L);
+            }
+        };
+
+        AgentWorkflowImpl workflow = new AgentWorkflowImpl(new HookExecutionEngine(), HooksConfig.empty(), mockActivity);
+        AgentWorkflow.WorkflowExecutionResult result = workflow.runAgent(
+            "run-error-route-1", "payment-agent", "Process payout", "prod", "user1", "tok"
+        );
+
+        assertThat(result.status()).isEqualTo("COMPLETED");
+        assertThat(result.finalOutput()).contains("Payment upstream 503 Service Unavailable");
+        assertThat(fallbackCalls.get()).isEqualTo(1);
+
+        Map<String, Object> snapshot = workflow.getStateTreeSnapshot();
+        Map<?, ?> stepsMap = (Map<?, ?>) snapshot.get("steps");
+        Map<?, ?> riskyData = (Map<?, ?>) stepsMap.get("risky_step");
+        assertThat(riskyData.get("status")).isEqualTo("FAILED");
+        assertThat(riskyData.get("error")).isEqualTo("Payment upstream 503 Service Unavailable");
+    }
+
+    @Test
+    @DisplayName("StateTree Configurable History: Supports latest vs append modes with execution audit iterations")
+    void testStateTreeConfigurableHistory() {
+        StateTree tree = new StateTree("run-hist-1", "history-agent");
+
+        // Step 1: Default latest mode executed multiple times
+        tree.recordStepOutput("refine_step", "Attempt 1 Output", "latest");
+        tree.recordStepOutput("refine_step", "Attempt 2 Output", "latest");
+        tree.recordStepOutput("refine_step", "{\"version\": 3, \"status\": \"PERFECT\"}", "latest");
+
+        Map<String, Object> snapshot = tree.getSnapshot();
+        Map<?, ?> steps = (Map<?, ?>) snapshot.get("steps");
+        Map<?, ?> refineData = (Map<?, ?>) steps.get("refine_step");
+
+        assertThat(refineData.get("executionCount")).isEqualTo(3);
+        Map<?, ?> latestOutput = (Map<?, ?>) refineData.get("output");
+        assertThat(latestOutput.get("version")).isEqualTo(3);
+        List<?> iterations = (List<?>) refineData.get("iterations");
+        assertThat(iterations).hasSize(3);
+
+        // Step 2: Append mode accumulates all executions
+        tree.recordStepOutput("collector_step", "item-1", "append");
+        tree.recordStepOutput("collector_step", "item-2", "append");
+
+        snapshot = tree.getSnapshot();
+        steps = (Map<?, ?>) snapshot.get("steps");
+        Map<?, ?> collectorData = (Map<?, ?>) steps.get("collector_step");
+        assertThat(collectorData.get("executionCount")).isEqualTo(2);
+        assertThat(collectorData.get("output")).isEqualTo(List.of("item-1", "item-2"));
+    }
 }

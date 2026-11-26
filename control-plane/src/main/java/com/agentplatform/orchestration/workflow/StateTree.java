@@ -56,14 +56,20 @@ public class StateTree {
     }
 
     /**
-     * Records the output of a completed step.
-     * If the raw output is JSON (object or array), parses it into structured Map/List hierarchy.
+     * Records the output of a completed step using default 'latest' historyMode.
      */
     public void recordStepOutput(String stepId, @Nullable String rawOutput) {
-        Map<String, Object> stepData = new ConcurrentHashMap<>();
-        stepData.put("status", "COMPLETED");
+        recordStepOutput(stepId, rawOutput, "latest");
+    }
+
+    /**
+     * Records the output of a completed step.
+     * Supports configurable history mode ("latest" vs "append") and maintains
+     * executionCount alongside an audit iterations list.
+     */
+    public void recordStepOutput(String stepId, @Nullable String rawOutput, @Nullable String historyMode) {
         String safeRaw = rawOutput != null ? rawOutput : "";
-        stepData.put("raw", safeRaw);
+        Object parsedOutput = safeRaw;
 
         if (!safeRaw.isBlank()) {
             String trimmed = safeRaw.trim();
@@ -71,19 +77,95 @@ public class StateTree {
                 try {
                     Object parsed = objectMapper.readValue(trimmed, Object.class);
                     if (parsed != null) {
-                        stepData.put("output", parsed);
-                    } else {
-                        stepData.put("output", safeRaw);
+                        parsedOutput = parsed;
                     }
                 } catch (Exception ignored) {
-                    stepData.put("output", safeRaw);
+                    parsedOutput = safeRaw;
                 }
-            } else {
-                stepData.put("output", safeRaw);
+            }
+        }
+
+        Map<String, Object> existingStepData = steps.get(stepId);
+        List<Map<String, Object>> iterations;
+        if (existingStepData != null && existingStepData.get("iterations") instanceof List<?> list) {
+            iterations = new ArrayList<>();
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> m) {
+                    Map<String, Object> casted = new HashMap<>();
+                    for (Map.Entry<?, ?> e : m.entrySet()) {
+                        casted.put(String.valueOf(e.getKey()), e.getValue());
+                    }
+                    iterations.add(casted);
+                }
             }
         } else {
-            stepData.put("output", safeRaw);
+            iterations = new ArrayList<>();
         }
+
+        int attemptNumber = iterations.size() + 1;
+        Map<String, Object> attemptRecord = new HashMap<>();
+        attemptRecord.put("attempt", attemptNumber);
+        attemptRecord.put("status", "COMPLETED");
+        attemptRecord.put("output", parsedOutput);
+        attemptRecord.put("raw", safeRaw);
+        iterations.add(attemptRecord);
+
+        Map<String, Object> stepData = new ConcurrentHashMap<>();
+        stepData.put("status", "COMPLETED");
+        stepData.put("raw", safeRaw);
+        stepData.put("executionCount", attemptNumber);
+        stepData.put("iterations", iterations);
+
+        boolean isAppend = historyMode != null && (historyMode.equalsIgnoreCase("append") || historyMode.equalsIgnoreCase("list"));
+        if (isAppend) {
+            List<Object> allOutputs = new ArrayList<>();
+            for (Map<String, Object> it : iterations) {
+                allOutputs.add(it.get("output"));
+            }
+            stepData.put("output", allOutputs);
+        } else {
+            stepData.put("output", parsedOutput);
+        }
+
+        steps.put(stepId, stepData);
+    }
+
+    /**
+     * Records a failure for a step, setting status to FAILED, preserving/updating iterations,
+     * and recording error message so subsequent error handlers can inspect it.
+     */
+    public void recordStepFailure(String stepId, String errorMessage) {
+        Map<String, Object> existingStepData = steps.get(stepId);
+        List<Map<String, Object>> iterations;
+        if (existingStepData != null && existingStepData.get("iterations") instanceof List<?> list) {
+            iterations = new ArrayList<>();
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> m) {
+                    Map<String, Object> casted = new HashMap<>();
+                    for (Map.Entry<?, ?> e : m.entrySet()) {
+                        casted.put(String.valueOf(e.getKey()), e.getValue());
+                    }
+                    iterations.add(casted);
+                }
+            }
+        } else {
+            iterations = new ArrayList<>();
+        }
+
+        int attemptNumber = iterations.size() + 1;
+        Map<String, Object> attemptRecord = new HashMap<>();
+        attemptRecord.put("attempt", attemptNumber);
+        attemptRecord.put("status", "FAILED");
+        attemptRecord.put("error", errorMessage);
+        iterations.add(attemptRecord);
+
+        Map<String, Object> stepData = new ConcurrentHashMap<>();
+        stepData.put("status", "FAILED");
+        stepData.put("error", errorMessage);
+        stepData.put("executionCount", attemptNumber);
+        stepData.put("iterations", iterations);
+        stepData.put("raw", "");
+        stepData.put("output", Map.of("error", errorMessage, "status", "FAILED"));
 
         steps.put(stepId, stepData);
     }

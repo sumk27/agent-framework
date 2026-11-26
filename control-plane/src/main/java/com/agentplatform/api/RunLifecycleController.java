@@ -276,7 +276,7 @@ public class RunLifecycleController {
                         workflow::runAgent,
                         runId, agentName, effectivePrompt, env,
                         request.userId() != null ? request.userId() : "anonymous",
-                        request.userToken() != null ? request.userToken() : "");
+                        AgentWorkflow.ExecutionContext.rootWithToken(request.userToken() != null ? request.userToken() : ""));
             } catch (Exception e) {
                 // fallback to local async execution
             }

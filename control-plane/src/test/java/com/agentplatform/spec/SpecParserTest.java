@@ -435,4 +435,53 @@ class SpecParserTest {
         assertThat(reactSpec.isToolCalling()).isTrue();
         assertThat(reactSpec.isCodeMode()).isFalse();
     }
+
+    @Test
+    void shouldParseSubagentAndChildWorkflowConfigurationYaml() throws Exception {
+        String yaml = """
+            apiVersion: agentplatform.io/v1alpha1
+            kind: AgentSpec
+            metadata:
+              name: lead-investigator
+              version: "1.0.0"
+              environment: prod
+            maxStepTransitions: 50
+            subagents:
+              maxDepth: 4
+              allowed:
+                - fraud-analyzer
+                - credit-auditor
+            modelClasses:
+              default:
+                provider: openai
+                modelName: gpt-4o-mini
+            steps:
+              - id: audit_step
+                subagent: fraud-analyzer
+                subagentInput: "Audit user TX_123"
+                sharedMemoryMount: "case-file/TX_123"
+                onError: fallback_step
+                historyMode: append
+                next: finalize
+              - id: fallback_step
+                modelClass: default
+              - id: finalize
+                modelClass: default
+            """;
+
+        AgentSpec spec = SpecParser.parseYaml(yaml);
+        assertThat(spec.maxStepTransitions()).isEqualTo(50);
+        assertThat(spec.subagents()).isNotNull();
+        assertThat(spec.subagents().maxDepth()).isEqualTo(4);
+        assertThat(spec.subagents().allowed()).containsExactly("fraud-analyzer", "credit-auditor");
+
+        assertThat(spec.steps()).hasSize(3);
+        var step1 = spec.steps().get(0);
+        assertThat(step1.id()).isEqualTo("audit_step");
+        assertThat(step1.subagent()).isEqualTo("fraud-analyzer");
+        assertThat(step1.subagentInput()).isEqualTo("Audit user TX_123");
+        assertThat(step1.sharedMemoryMount()).isEqualTo("case-file/TX_123");
+        assertThat(step1.onError()).isEqualTo("fallback_step");
+        assertThat(step1.historyMode()).isEqualTo("append");
+    }
 }

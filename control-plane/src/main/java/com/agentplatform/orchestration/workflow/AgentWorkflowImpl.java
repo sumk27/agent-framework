@@ -10,16 +10,20 @@ import com.agentplatform.orchestration.hooks.StopOutcome;
 import com.agentplatform.spec.model.HooksConfig;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.common.RetryOptions;
+import io.temporal.workflow.ChildWorkflowOptions;
 import io.temporal.workflow.Workflow;
 import org.jspecify.annotations.Nullable;
+
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
  * Implementation of durable agent workflow.
- * Manages multi-turn reasoning loops, tool dispatch activities, lifecycle hooks, and pauses for Human-in-the-Loop approvals.
+ * Manages multi-turn reasoning loops, tool dispatch activities, lifecycle hooks,
+ * subagent child workflow execution, and pauses for Human-in-the-Loop approvals.
  */
 public class AgentWorkflowImpl implements AgentWorkflow {
 
@@ -66,7 +70,6 @@ public class AgentWorkflowImpl implements AgentWorkflow {
         }
     }
 
-    @Override
     public WorkflowExecutionResult runAgent(
         String runId,
         String agentName,
@@ -75,15 +78,30 @@ public class AgentWorkflowImpl implements AgentWorkflow {
         String userId,
         String userToken
     ) {
+        return runAgent(runId, agentName, initialPrompt, environment, userId, ExecutionContext.rootWithToken(userToken));
+    }
+
+    @Override
+    public WorkflowExecutionResult runAgent(
+        String runId,
+        String agentName,
+        String initialPrompt,
+        String environment,
+        String userId,
+        @Nullable ExecutionContext executionContext
+    ) {
         currentStatus = "RUNNING";
+        ExecutionContext currentContext = executionContext != null ? executionContext : ExecutionContext.root();
+        String userToken = currentContext.userToken() != null ? currentContext.userToken() : "";
 
         // Pre-Invocation Hook Interception
         PreInvocationOutcome preInvOutcome = hookEngine.evaluatePreInvocation(hooksConfig, initialPrompt, null);
         String effectivePrompt = preInvOutcome.effectivePrompt();
 
-        // 1. Load Agent Plan (DAG steps, tool approval requirements, maxTurns) from Activity
+        // 1. Load Agent Plan (DAG steps, tool approval requirements, maxTurns, subagents, transitions) from Activity
         PythonWorkerActivity.AgentPlan plan = activity.loadAgentPlan(agentName, environment);
         int maxTurns = plan.maxTurns() > 0 ? plan.maxTurns() : 10;
+        int maxStepLimit = plan.maxStepTransitions() > 0 ? plan.maxStepTransitions() : 30;
 
         List<PythonWorkerActivity.StepPlan> steps = plan.steps();
         if (steps.isEmpty()) {
@@ -98,11 +116,13 @@ public class AgentWorkflowImpl implements AgentWorkflow {
         String currentPrompt = effectivePrompt;
         String finalOutput = "";
         this.stateTree = new StateTree(runId, agentName, userId, userToken, null);
+        if (currentContext.sharedMemoryMount() != null) {
+            this.stateTree.setContextVariable("sharedMemoryMount", currentContext.sharedMemoryMount());
+        }
 
-        // 2. Execute DAG Steps with Step-Level Models, Tool Whitelisting & Feedback Loops
+        // 2. Execute DAG Steps with Step-Level Models, Tool Whitelisting, Subagents & Feedback Loops
         PythonWorkerActivity.StepPlan currentStep = steps.getFirst();
         int stepExecutionIndex = 0;
-        int maxStepLimit = 20; // safety ceiling against infinite cyclic transitions
         Map<String, Integer> stepRetryCounts = new HashMap<>();
 
         while (currentStep != null && stepExecutionIndex < maxStepLimit) {
@@ -111,7 +131,93 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
             String stepOutput = "";
 
-            if (currentStep.directTool() != null && !currentStep.directTool().isBlank()) {
+            if (currentStep.subagent() != null && !currentStep.subagent().isBlank()) {
+                // Subagent / Child Workflow Step
+                String subagentName = currentStep.subagent();
+                currentStatus = "EXECUTING_SUBAGENT_" + subagentName;
+
+                // 1. Recursion Depth check
+                int currentDepth = currentContext.callDepth();
+                int maxDepth = plan.maxSubagentDepth() > 0 ? plan.maxSubagentDepth() : 3;
+                if (currentDepth >= maxDepth) {
+                    String depthErr = "Subagent depth limit exceeded: currentDepth=" + currentDepth + " >= maxDepth=" + maxDepth;
+                    currentStatus = "SUBAGENT_DEPTH_EXCEEDED";
+                    if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
+                        this.stateTree.recordStepFailure(currentStep.stepId(), depthErr);
+                        currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + depthErr;
+                        currentStep = stepMap.get(currentStep.onError());
+                        continue;
+                    }
+                    return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, depthErr);
+                }
+
+                // 2. Cycle Detection check
+                List<String> callStack = currentContext.callStack();
+                if (callStack.contains(subagentName) || agentName.equalsIgnoreCase(subagentName)) {
+                    String cycleErr = "Subagent cycle detected: target '" + subagentName + "' is already in active call stack: " + callStack;
+                    currentStatus = "SUBAGENT_CYCLE_DETECTED";
+                    if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
+                        this.stateTree.recordStepFailure(currentStep.stepId(), cycleErr);
+                        currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + cycleErr;
+                        currentStep = stepMap.get(currentStep.onError());
+                        continue;
+                    }
+                    return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, cycleErr);
+                }
+
+                // 3. Allowed Subagents Whitelist check
+                List<String> allowed = plan.allowedSubagents();
+                if (allowed != null && !allowed.isEmpty() && !allowed.contains(subagentName)) {
+                    String rbacErr = "Subagent invocation denied: target '" + subagentName + "' is not permitted in allowedSubagents whitelist: " + allowed;
+                    currentStatus = "SUBAGENT_ACCESS_DENIED";
+                    if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
+                        this.stateTree.recordStepFailure(currentStep.stepId(), rbacErr);
+                        currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + rbacErr;
+                        currentStep = stepMap.get(currentStep.onError());
+                        continue;
+                    }
+                    return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, rbacErr);
+                }
+
+                // 4. Resolve subagent input and shared memory mount
+                String rawSubInput = currentStep.subagentInput() != null ? currentStep.subagentInput() : currentPrompt;
+                String resolvedSubInput = this.stateTree.resolveText(rawSubInput);
+                String resolvedMount = null;
+                if (currentStep.sharedMemoryMount() != null) {
+                    resolvedMount = this.stateTree.resolveText(currentStep.sharedMemoryMount());
+                }
+
+                String childRunId = runId + "_sub_" + subagentName + "_" + currentStep.stepId();
+                ExecutionContext childContext = currentContext.child(agentName, resolvedMount);
+
+                WorkflowExecutionResult childResult = dispatchChildWorkflow(
+                    childRunId, subagentName, resolvedSubInput, environment, userId, childContext
+                );
+                totalTokensAccumulated += childResult.totalTokens();
+
+                if (!"COMPLETED".equalsIgnoreCase(childResult.status())) {
+                    String failReason = childResult.failureReason() != null ? childResult.failureReason() : "Subagent failed with status " + childResult.status();
+                    currentStatus = "SUBAGENT_FAILED";
+
+                    int retryCount = stepRetryCounts.getOrDefault(currentStep.stepId(), 0);
+                    if (currentStep.maxRetries() != null && retryCount < currentStep.maxRetries()) {
+                        stepRetryCounts.put(currentStep.stepId(), retryCount + 1);
+                        continue;
+                    }
+
+                    if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
+                        this.stateTree.recordStepFailure(currentStep.stepId(), failReason);
+                        currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + failReason;
+                        currentStep = stepMap.get(currentStep.onError());
+                        continue;
+                    }
+                    return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, failReason);
+                }
+
+                stepOutput = childResult.finalOutput();
+                this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput, currentStep.historyMode());
+                finalOutput = stepOutput;
+            } else if (currentStep.directTool() != null && !currentStep.directTool().isBlank()) {
                 // Direct Tool/API Step (Zero-LLM token cost & latency)
                 String toolName = currentStep.directTool();
                 currentStatus = "EXECUTING_DIRECT_TOOL_" + toolName;
@@ -155,14 +261,28 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                 PythonWorkerActivity.ToolExecutionResult toolResult = activity.executeTool(toolRequest);
                 if (!toolResult.success()) {
                     currentStatus = "TOOL_FAILED";
-                    return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, toolResult.error());
+                    String err = toolResult.error() != null ? toolResult.error() : "Direct tool execution failed";
+                    int retryCount = stepRetryCounts.getOrDefault(currentStep.stepId(), 0);
+                    if (currentStep.maxRetries() != null && retryCount < currentStep.maxRetries()) {
+                        stepRetryCounts.put(currentStep.stepId(), retryCount + 1);
+                        continue;
+                    }
+                    if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
+                        if (this.stateTree != null) {
+                            this.stateTree.recordStepFailure(currentStep.stepId(), err);
+                        }
+                        currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + err;
+                        currentStep = stepMap.get(currentStep.onError());
+                        continue;
+                    }
+                    return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, err);
                 }
 
                 PostToolOutcome postToolOutcome = hookEngine.evaluatePostTool(hooksConfig, toolName, toolResult.output() != null ? toolResult.output().toString() : "");
                 ToolOutputVirtualizer.VirtualizedOutput virtualized = outputVirtualizer.virtualize(toolName, runId, postToolOutcome.sanitizedOutput());
                 stepOutput = virtualized.displayedOutput();
                 if (this.stateTree != null) {
-                    this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput);
+                    this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput, currentStep.historyMode());
                 }
                 finalOutput = stepOutput;
             } else {
@@ -178,6 +298,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
                 int currentTurn = 0;
                 int schemaRetries = 0;
+                boolean routedViaError = false;
 
                 while (currentTurn < maxTurns) {
                     currentTurn++;
@@ -190,7 +311,23 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
                     if (!stepResult.isSuccess()) {
                         currentStatus = "FAILED";
-                        return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, "Model step execution failed: " + currentStep.stepId());
+                        String err = "Model step execution failed: " + currentStep.stepId();
+                        int retryCount = stepRetryCounts.getOrDefault(currentStep.stepId(), 0);
+                        if (currentStep.maxRetries() != null && retryCount < currentStep.maxRetries()) {
+                            stepRetryCounts.put(currentStep.stepId(), retryCount + 1);
+                            break;
+                        }
+                        if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
+                            if (this.stateTree != null) {
+                                this.stateTree.recordStepFailure(currentStep.stepId(), err);
+                            }
+                            currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + err;
+                            currentStep = stepMap.get(currentStep.onError());
+                            routedViaError = true;
+                            stepOutput = "";
+                            break;
+                        }
+                        return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, err);
                     }
 
                     stepOutput = stepResult.outputContent();
@@ -230,7 +367,6 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                         if (requiresApproval) {
                             currentStatus = "WAITING_APPROVAL";
                             this.pendingApproval = new PendingApprovalInfo(runId, toolName, toolArguments, null, System.currentTimeMillis());
-                            // Await external Human Signal (up to 24 hours)
                             boolean signalReceived = awaitApproval(Duration.ofHours(24));
 
                             if (!signalReceived || !Boolean.TRUE.equals(isApproved)) {
@@ -241,13 +377,11 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                                 );
                             }
 
-                            // Retool-style: Apply human parameter modifications if provided!
                             if (pendingApprovalDecision != null && pendingApprovalDecision.modifiedArguments() != null && !pendingApprovalDecision.modifiedArguments().isEmpty()) {
                                 toolArguments = new HashMap<>(toolArguments);
                                 toolArguments.putAll(pendingApprovalDecision.modifiedArguments());
                             }
 
-                            // Reset approval state for subsequent tool turns in the reasoning loop
                             this.isApproved = null;
                             this.pendingApprovalDecision = null;
                             this.pendingApproval = null;
@@ -263,7 +397,23 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                         PythonWorkerActivity.ToolExecutionResult toolResult = activity.executeTool(toolRequest);
                         if (!toolResult.success()) {
                             currentStatus = "TOOL_FAILED";
-                            return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, toolResult.error());
+                            String err = toolResult.error() != null ? toolResult.error() : "Tool call execution failed";
+                            int retryCount = stepRetryCounts.getOrDefault(currentStep.stepId(), 0);
+                            if (currentStep.maxRetries() != null && retryCount < currentStep.maxRetries()) {
+                                stepRetryCounts.put(currentStep.stepId(), retryCount + 1);
+                                continue;
+                            }
+                            if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
+                                if (this.stateTree != null) {
+                                    this.stateTree.recordStepFailure(currentStep.stepId(), err);
+                                }
+                                currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + err;
+                                currentStep = stepMap.get(currentStep.onError());
+                                routedViaError = true;
+                                stepOutput = "";
+                                break;
+                            }
+                            return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, err);
                         }
 
                         // Post-Tool Hook Interception (Secret Scrubbing & Auditing)
@@ -286,15 +436,19 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                             if (!schemaRes.valid()) {
                                 schemaRetries++;
                                 currentPrompt = currentPrompt + "\n" + schemaRes.correctionPrompt();
-                                continue; // Self-correction retry turn in loop!
+                                continue;
                             }
                         }
                         finalOutput = stepOutput;
                         if (this.stateTree != null) {
-                            this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput);
+                            this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput, currentStep.historyMode());
                         }
                         break;
                     }
+                }
+
+                if (routedViaError) {
+                    continue; // Skip normal DAG transition and immediately execute error step
                 }
             }
 
@@ -372,6 +526,28 @@ public class AgentWorkflowImpl implements AgentWorkflow {
         return new WorkflowExecutionResult(
             runId, "COMPLETED", finalOutput, totalTokensAccumulated, null
         );
+    }
+
+    private WorkflowExecutionResult dispatchChildWorkflow(
+        String childRunId,
+        String subagentName,
+        String resolvedInput,
+        String environment,
+        String userId,
+        ExecutionContext childContext
+    ) {
+        try {
+            ChildWorkflowOptions childOptions = ChildWorkflowOptions.newBuilder()
+                .setWorkflowId("agent-run-" + childRunId)
+                .setTaskQueue(TemporalClientProvider.TASK_QUEUE)
+                .build();
+            AgentWorkflow childWorkflow = Workflow.newChildWorkflowStub(AgentWorkflow.class, childOptions);
+            return childWorkflow.runAgent(childRunId, subagentName, resolvedInput, environment, userId, childContext);
+        } catch (Throwable t) {
+            // Direct unit test / simulation fallback outside Temporal workflow thread
+            AgentWorkflowImpl localChild = new AgentWorkflowImpl(this.hookEngine, this.hooksConfig, this.activity);
+            return localChild.runAgent(childRunId, subagentName, resolvedInput, environment, userId, childContext);
+        }
     }
 
     @Override
