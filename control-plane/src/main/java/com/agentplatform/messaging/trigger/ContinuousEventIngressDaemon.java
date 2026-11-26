@@ -1,6 +1,10 @@
 package com.agentplatform.messaging.trigger;
 
 import com.agentplatform.config.PlatformProperties;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.common.errors.WakeupException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -9,6 +13,7 @@ import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.Message;
 import software.amazon.awssdk.services.sqs.model.ReceiveMessageRequest;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -25,6 +30,8 @@ public class ContinuousEventIngressDaemon implements SmartLifecycle {
     private final PlatformProperties properties;
     private final @Nullable SqsClient sqsClient;
     private final List<String> monitoredSqsQueues;
+    private final @Nullable Consumer<String, String> kafkaConsumer;
+    private final List<String> monitoredKafkaTopics;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private @Nullable Thread daemonThread;
@@ -35,26 +42,60 @@ public class ContinuousEventIngressDaemon implements SmartLifecycle {
         @Nullable SqsClient sqsClient,
         List<String> monitoredSqsQueues
     ) {
+        this(eventIngressService, properties, sqsClient, monitoredSqsQueues, null, List.of());
+    }
+
+    public ContinuousEventIngressDaemon(
+        EventIngressService eventIngressService,
+        PlatformProperties properties,
+        @Nullable SqsClient sqsClient,
+        List<String> monitoredSqsQueues,
+        @Nullable Consumer<String, String> kafkaConsumer,
+        List<String> monitoredKafkaTopics
+    ) {
         this.eventIngressService = eventIngressService;
         this.properties = properties;
         this.sqsClient = sqsClient;
         this.monitoredSqsQueues = List.copyOf(monitoredSqsQueues);
+        this.kafkaConsumer = kafkaConsumer;
+        this.monitoredKafkaTopics = List.copyOf(monitoredKafkaTopics);
     }
 
     @Override
     public void start() {
         if (running.compareAndSet(false, true)) {
+            if (kafkaConsumer != null && !monitoredKafkaTopics.isEmpty()) {
+                try {
+                    kafkaConsumer.subscribe(monitoredKafkaTopics);
+                    log.info("ContinuousEventIngressDaemon subscribed to Kafka topics: {}", monitoredKafkaTopics);
+                } catch (Exception e) {
+                    log.warn("Failed to subscribe Kafka consumer to topics {}: {}", monitoredKafkaTopics, e.getMessage());
+                }
+            }
             daemonThread = Thread.ofVirtual().name("continuous-event-ingress-daemon").start(this::runPollLoop);
-            log.info("ContinuousEventIngressDaemon started for {} SQS queues and Kafka bootstrap {}",
-                monitoredSqsQueues.size(), properties.messaging().kafkaBootstrapServers());
+            log.info("ContinuousEventIngressDaemon started for {} SQS queues and {} Kafka topics (bootstrap: {})",
+                monitoredSqsQueues.size(), monitoredKafkaTopics.size(), properties.messaging().kafkaBootstrapServers());
         }
     }
 
     @Override
     public void stop() {
         if (running.compareAndSet(true, false)) {
+            if (kafkaConsumer != null) {
+                try {
+                    kafkaConsumer.wakeup();
+                } catch (Exception ignored) {
+                }
+            }
             if (daemonThread != null) {
                 daemonThread.interrupt();
+            }
+            if (kafkaConsumer != null) {
+                try {
+                    kafkaConsumer.close(Duration.ofSeconds(2));
+                } catch (Exception e) {
+                    log.debug("Error closing Kafka consumer: {}", e.getMessage());
+                }
             }
             log.info("ContinuousEventIngressDaemon stopped cleanly.");
         }
@@ -76,6 +117,9 @@ public class ContinuousEventIngressDaemon implements SmartLifecycle {
                 if (sqsClient != null && !monitoredSqsQueues.isEmpty()) {
                     pollSqsQueues();
                 }
+                if (kafkaConsumer != null && !monitoredKafkaTopics.isEmpty()) {
+                    pollKafkaTopics();
+                }
                 Thread.sleep(1000);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -89,6 +133,24 @@ public class ContinuousEventIngressDaemon implements SmartLifecycle {
                     break;
                 }
             }
+        }
+    }
+
+    private void pollKafkaTopics() {
+        if (kafkaConsumer == null) return;
+        try {
+            ConsumerRecords<String, String> records = kafkaConsumer.poll(Duration.ofMillis(200));
+            for (ConsumerRecord<String, String> record : records) {
+                try {
+                    eventIngressService.processKafkaEvent(record.topic(), record.key(), record.value());
+                } catch (Exception ex) {
+                    log.warn("Failed processing Kafka record from topic {}: {}", record.topic(), ex.getMessage());
+                }
+            }
+        } catch (WakeupException e) {
+            // Expected during stop/shutdown
+        } catch (Exception e) {
+            log.debug("Kafka poll check failed: {}", e.getMessage());
         }
     }
 

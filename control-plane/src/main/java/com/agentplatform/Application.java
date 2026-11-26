@@ -30,6 +30,8 @@ import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.SocketOptions;
 import io.lettuce.core.api.StatefulRedisConnection;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.Producer;
 import org.jspecify.annotations.Nullable;
@@ -252,6 +254,30 @@ public class Application {
     }
 
     @Bean
+    public @Nullable Consumer<String, String> kafkaConsumer(
+            @Value("${agentplatform.messaging.kafka-bootstrap-servers:localhost:9092}") String bootstrapServers,
+            Environment env) {
+        boolean isCluster = Arrays.asList(env.getActiveProfiles()).contains("cluster");
+        if (isCluster) {
+            try {
+                Properties props = new Properties();
+                props.put("bootstrap.servers", bootstrapServers);
+                props.put("group.id", "agent-framework-ingress");
+                props.put("key.deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
+                props.put("value.deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
+                props.put("auto.offset.reset", "latest");
+                props.put("enable.auto.commit", "true");
+                var consumer = new KafkaConsumer<String, String>(props);
+                log.info("Successfully connected Kafka consumer to broker at {}", bootstrapServers);
+                return consumer;
+            } catch (Exception e) {
+                log.warn("Failed to connect Kafka consumer at {}: {}", bootstrapServers, e.getMessage());
+            }
+        }
+        return null;
+    }
+
+    @Bean
     public RunResultPublisher runResultPublisher(
             @Nullable Producer<String, String> kafkaProducer,
             @Value("${agentplatform.messaging.topic:agent-run-results-v1}") String topic) {
@@ -298,9 +324,11 @@ public class Application {
     public com.agentplatform.messaging.trigger.ContinuousEventIngressDaemon continuousEventIngressDaemon(
             com.agentplatform.messaging.trigger.EventIngressService eventIngressService,
             PlatformProperties properties,
-            @Nullable SqsClient sqsClient) {
+            @Nullable SqsClient sqsClient,
+            @Nullable Consumer<String, String> kafkaConsumer) {
         return new com.agentplatform.messaging.trigger.ContinuousEventIngressDaemon(
-                eventIngressService, properties, sqsClient, java.util.List.of());
+                eventIngressService, properties, sqsClient, java.util.List.of(),
+                kafkaConsumer, java.util.List.of("agent.triggers", "orders.incoming"));
     }
 
     @Bean
