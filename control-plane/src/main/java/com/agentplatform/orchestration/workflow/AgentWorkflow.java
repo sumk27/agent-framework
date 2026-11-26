@@ -118,6 +118,9 @@ public interface AgentWorkflow {
     @SignalMethod
     void submitApprovalDecision(HumanApprovalDecision decision);
 
+    @SignalMethod
+    void deliverExternalEvent(String eventName, String correlationKey, String payloadJson);
+
     @QueryMethod
     String getCurrentStatus();
 

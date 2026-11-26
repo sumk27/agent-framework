@@ -327,7 +327,9 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
                     s.subagentInput(),
                     s.sharedMemoryMount(),
                     s.onError(),
-                    s.historyMode()
+                    s.historyMode(),
+                    s.awaitEvent(),
+                    s.eventCorrelationKey()
                 ));
             }
         }

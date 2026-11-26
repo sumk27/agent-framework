@@ -29,7 +29,9 @@ public interface PythonWorkerActivity {
         @Nullable String subagentInput,
         @Nullable String sharedMemoryMount,
         @Nullable String onError,
-        @Nullable String historyMode
+        @Nullable String historyMode,
+        @Nullable String awaitEvent,
+        @Nullable String eventCorrelationKey
     ) {
         public StepPlan(
             String stepId,
@@ -40,7 +42,7 @@ public interface PythonWorkerActivity {
             @Nullable Map<String, Object> outputSchema,
             @Nullable String nextStepId
         ) {
-            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, null, null, null, null, null, null, null, null, "latest");
+            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, null, null, null, null, null, null, null, null, "latest", null, null);
         }
 
         public StepPlan(
@@ -54,7 +56,7 @@ public interface PythonWorkerActivity {
             @Nullable String directTool,
             @Nullable Map<String, String> branchRoutes
         ) {
-            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, directTool, branchRoutes, null, null, null, null, null, null, "latest");
+            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, directTool, branchRoutes, null, null, null, null, null, null, "latest", null, null);
         }
 
         public StepPlan(
@@ -70,7 +72,34 @@ public interface PythonWorkerActivity {
             @Nullable Integer maxRetries,
             @Nullable String onExceeded
         ) {
-            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, directTool, branchRoutes, maxRetries, onExceeded, null, null, null, null, "latest");
+            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, directTool, branchRoutes, maxRetries, onExceeded, null, null, null, null, "latest", null, null);
+        }
+
+        public StepPlan(
+            String stepId,
+            String modelClass,
+            @Nullable String systemPrompt,
+            List<String> tools,
+            @Nullable Double temperature,
+            @Nullable Map<String, Object> outputSchema,
+            @Nullable String nextStepId,
+            @Nullable String directTool,
+            @Nullable Map<String, String> branchRoutes,
+            @Nullable Integer maxRetries,
+            @Nullable String onExceeded,
+            @Nullable String subagent,
+            @Nullable String subagentInput,
+            @Nullable String sharedMemoryMount,
+            @Nullable String onError,
+            @Nullable String historyMode
+        ) {
+            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, directTool, branchRoutes, maxRetries, onExceeded, subagent, subagentInput, sharedMemoryMount, onError, historyMode, null, null);
+        }
+
+        public static StepPlan awaitEvent(String stepId, String awaitEvent, String eventCorrelationKey, @Nullable String nextStepId) {
+            return new StepPlan(
+                stepId, "small", null, List.of(), null, null, nextStepId, null, null, null, null, null, null, null, null, "latest", awaitEvent, eventCorrelationKey
+            );
         }
     }
 

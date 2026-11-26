@@ -13,6 +13,8 @@ import com.agentplatform.lifecycle.SessionRouter;
 import com.agentplatform.messaging.InMemoryRunResultPublisher;
 import com.agentplatform.messaging.KafkaRunResultPublisher;
 import com.agentplatform.messaging.RunResultPublisher;
+import com.agentplatform.messaging.sink.AgentOutputSinkService;
+import com.agentplatform.messaging.trigger.EventIngressService;
 import com.agentplatform.repository.InMemoryStorage;
 import com.agentplatform.repository.PlatformStorage;
 import com.agentplatform.repository.RedisStorage;
@@ -27,6 +29,8 @@ import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.SocketOptions;
 import io.lettuce.core.api.StatefulRedisConnection;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.Producer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +46,8 @@ import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.sqs.SqsClient;
+import software.amazon.awssdk.services.sns.SnsClient;
 
 import java.net.URI;
 import java.time.Duration;
@@ -132,6 +138,52 @@ public class Application {
     }
 
     @Bean
+    public @Nullable SqsClient sqsClient(
+            @Value("${agentplatform.messaging.sqs-endpoint:}") String endpoint,
+            @Value("${aws.region:us-east-1}") String region,
+            Environment env) {
+        boolean isCluster = Arrays.asList(env.getActiveProfiles()).contains("cluster");
+        if (isCluster || (endpoint != null && !endpoint.isBlank())) {
+            try {
+                var builder = SqsClient.builder()
+                        .region(Region.of(region));
+                if (endpoint != null && !endpoint.isBlank()) {
+                    builder.endpointOverride(URI.create(endpoint));
+                    builder.credentialsProvider(StaticCredentialsProvider.create(
+                            AwsBasicCredentials.create("localKey", "localSecret")));
+                }
+                return builder.build();
+            } catch (Exception e) {
+                log.info("SQS client init failed ({}), falling back to simulated queue: {}", endpoint, e.getMessage());
+            }
+        }
+        return null;
+    }
+
+    @Bean
+    public @Nullable SnsClient snsClient(
+            @Value("${agentplatform.messaging.sns-endpoint:}") String endpoint,
+            @Value("${aws.region:us-east-1}") String region,
+            Environment env) {
+        boolean isCluster = Arrays.asList(env.getActiveProfiles()).contains("cluster");
+        if (isCluster || (endpoint != null && !endpoint.isBlank())) {
+            try {
+                var builder = SnsClient.builder()
+                        .region(Region.of(region));
+                if (endpoint != null && !endpoint.isBlank()) {
+                    builder.endpointOverride(URI.create(endpoint));
+                    builder.credentialsProvider(StaticCredentialsProvider.create(
+                            AwsBasicCredentials.create("localKey", "localSecret")));
+                }
+                return builder.build();
+            } catch (Exception e) {
+                log.info("SNS client init failed ({}), falling back to simulated topic: {}", endpoint, e.getMessage());
+            }
+        }
+        return null;
+    }
+
+    @Bean
     public ClusterConfigStore clusterConfigStore(
             RedisClientProvider redisProvider,
             @Nullable DynamoDbClient dynamoDbClient) {
@@ -176,9 +228,8 @@ public class Application {
     }
 
     @Bean
-    public RunResultPublisher runResultPublisher(
+    public @Nullable Producer<String, String> kafkaProducer(
             @Value("${agentplatform.messaging.kafka-bootstrap-servers:localhost:9092}") String bootstrapServers,
-            @Value("${agentplatform.messaging.topic:agent-run-results-v1}") String topic,
             Environment env) {
         boolean isCluster = Arrays.asList(env.getActiveProfiles()).contains("cluster");
         if (isCluster) {
@@ -189,16 +240,60 @@ public class Application {
                 props.put("value.serializer", "org.apache.kafka.common.serialization.StringSerializer");
                 props.put("acks", "1");
                 props.put("retries", 3);
-                org.apache.kafka.clients.producer.KafkaProducer<String, String> producer = new org.apache.kafka.clients.producer.KafkaProducer<>(
-                        props);
+                var producer = new KafkaProducer<String, String>(props);
                 log.info("Successfully connected to Apache Kafka broker at {}", bootstrapServers);
-                return new KafkaRunResultPublisher(producer, topic);
+                return producer;
             } catch (Exception e) {
-                log.warn("Failed to connect to Kafka at {} - falling back to in-memory publisher: {}", bootstrapServers,
-                        e.getMessage());
+                log.warn("Failed to connect to Kafka at {}: {}", bootstrapServers, e.getMessage());
             }
         }
+        return null;
+    }
+
+    @Bean
+    public RunResultPublisher runResultPublisher(
+            @Nullable Producer<String, String> kafkaProducer,
+            @Value("${agentplatform.messaging.topic:agent-run-results-v1}") String topic) {
+        if (kafkaProducer != null) {
+            return new KafkaRunResultPublisher(kafkaProducer, topic);
+        }
         return new InMemoryRunResultPublisher();
+    }
+
+    @Bean
+    public AgentOutputSinkService agentOutputSinkService(
+            @Nullable Producer<String, String> kafkaProducer,
+            @Nullable SqsClient sqsClient,
+            @Nullable SnsClient snsClient) {
+        return new AgentOutputSinkService(
+                new com.fasterxml.jackson.databind.ObjectMapper(), kafkaProducer, sqsClient, snsClient);
+    }
+
+    @Bean
+    public EventIngressService eventIngressService(
+            PlatformStorage storage,
+            GitOpsSyncService gitopsService,
+            @org.springframework.context.annotation.Lazy com.agentplatform.api.RunLifecycleController runController,
+            ClusterConfigStore configStore,
+            @Nullable SqsClient sqsClient) {
+        return new EventIngressService(
+                storage, gitopsService,
+                (agentName, prompt, input) -> {
+                    var resp = runController.createAsyncRun(
+                            agentName,
+                            new com.agentplatform.api.RunLifecycleController.CreateRunRequest(
+                                    prompt, input, null, "prod", "event-ingress", null
+                            )
+                    );
+                    var body = resp.getBody();
+                    return new com.agentplatform.messaging.trigger.AgentRunLauncher.RunLaunchResult(
+                            resp.getStatusCode().is2xxSuccessful(),
+                            body != null ? body.runId() : null,
+                            null
+                    );
+                },
+                configStore,
+                new com.fasterxml.jackson.databind.ObjectMapper(), sqsClient);
     }
 
     @Bean

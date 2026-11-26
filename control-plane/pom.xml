@@ -47,6 +47,15 @@
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>s3</artifactId>
         </dependency>
+        <!-- AWS SDK v2 for SQS & SNS Event-Driven Messaging -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>sqs</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>sns</artifactId>
+        </dependency>
         <!-- Spring Boot 4 Web Starter (Virtual Threads enabled by default) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

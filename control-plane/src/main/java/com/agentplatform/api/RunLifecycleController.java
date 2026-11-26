@@ -8,6 +8,7 @@ import com.agentplatform.orchestration.hooks.HookExecutionEngine;
 import com.agentplatform.orchestration.hooks.PreInvocationOutcome;
 import com.agentplatform.orchestration.hooks.PreToolOutcome;
 import com.agentplatform.orchestration.hooks.StopOutcome;
+import com.agentplatform.messaging.sink.AgentOutputSinkService;
 import com.agentplatform.orchestration.activity.PythonWorkerActivity;
 import com.agentplatform.orchestration.workflow.AgentWorkflow;
 import com.agentplatform.orchestration.workflow.AgentWorkflow.PendingApprovalInfo;
@@ -51,6 +52,7 @@ public class RunLifecycleController {
     private final RunResultPublisher eventPublisher;
     private final TemporalClientProvider temporalProvider;
     private final @Nullable PythonWorkerActivity workerActivity;
+    private final @Nullable AgentOutputSinkService sinkService;
 
     @org.springframework.beans.factory.annotation.Autowired
     public RunLifecycleController(
@@ -62,7 +64,8 @@ public class RunLifecycleController {
             HookExecutionEngine hookEngine,
             RunResultPublisher eventPublisher,
             TemporalClientProvider temporalProvider,
-            @Nullable PythonWorkerActivity workerActivity) {
+            @Nullable PythonWorkerActivity workerActivity,
+            @Nullable AgentOutputSinkService sinkService) {
         this.agentRepo = agentRepo;
         this.runRepo = runRepo;
         this.checkpointStore = checkpointStore;
@@ -72,6 +75,20 @@ public class RunLifecycleController {
         this.eventPublisher = eventPublisher;
         this.temporalProvider = temporalProvider;
         this.workerActivity = workerActivity;
+        this.sinkService = sinkService;
+    }
+
+    public RunLifecycleController(
+            AgentRepository agentRepo,
+            RunRepository runRepo,
+            CheckpointStore checkpointStore,
+            GitOpsSyncService gitopsService,
+            SessionRouter sessionRouter,
+            HookExecutionEngine hookEngine,
+            RunResultPublisher eventPublisher,
+            TemporalClientProvider temporalProvider,
+            @Nullable PythonWorkerActivity workerActivity) {
+        this(agentRepo, runRepo, checkpointStore, gitopsService, sessionRouter, hookEngine, eventPublisher, temporalProvider, workerActivity, null);
     }
 
     public RunLifecycleController(
@@ -83,7 +100,7 @@ public class RunLifecycleController {
             HookExecutionEngine hookEngine,
             RunResultPublisher eventPublisher,
             TemporalClientProvider temporalProvider) {
-        this(agentRepo, runRepo, checkpointStore, gitopsService, sessionRouter, hookEngine, eventPublisher, temporalProvider, null);
+        this(agentRepo, runRepo, checkpointStore, gitopsService, sessionRouter, hookEngine, eventPublisher, temporalProvider, null, null);
     }
 
     public record CreateRunRequest(
@@ -320,6 +337,7 @@ public class RunLifecycleController {
                             UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
                             "FAILED", effectivePrompt, "", 0, 10, 0.0, deniedReason, Instant.now(),
                             Map.of("reason", deniedReason)));
+                    dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "FAILED", null, deniedReason, 0, 10, Map.of());
                 } else if (isApprovalRequired) {
                     runRepo.updateRunStatus(runId, "WAITING_APPROVAL");
                     checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
@@ -340,6 +358,7 @@ public class RunLifecycleController {
                                     UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
                                     "FAILED", effectivePrompt, "", 0, 50, 0.0, reason, Instant.now(),
                                     Map.of("blockedBy", "STOP_HOOK")));
+                            dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "FAILED", null, reason, 0, 50, Map.of());
                             return;
                         }
                         case StopOutcome.Allowed() -> {}
@@ -354,6 +373,7 @@ public class RunLifecycleController {
                             UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
                             "COMPLETED", effectivePrompt, output, 120, 250, 0.002, null, Instant.now(),
                             Map.of("sessionId", sessionId)));
+                    dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "COMPLETED", output, null, 120, 250, Map.of());
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -612,6 +632,11 @@ public class RunLifecycleController {
                         UUID.randomUUID().toString(), forkedRunId, parent.tenantId(), agentName, parent.agentVersion(), env,
                         "COMPLETED", prompt, output, 60, 150, 0.001, null, Instant.now(),
                         Map.of("parentRunId", parentRunId, "forkMode", finalForkMode)));
+                dispatchSinksIfConfigured(
+                        agentName, parent.agentVersion(), forkedRunId, parent.tenantId(), env,
+                        "COMPLETED", output, null, 60, 150,
+                        Map.of("parentRunId", parentRunId, "forkMode", finalForkMode)
+                );
             } catch (Exception ignored) {
             }
         });
@@ -674,6 +699,11 @@ public class RunLifecycleController {
                     runOpt.get().agentVersion(), runOpt.get().environment(), "COMPLETED", runOpt.get().inputPrompt(),
                     approvedMsg, 150, 450, 0.003, null, Instant.now(),
                     Map.of("humanApproval", "true")));
+            dispatchSinksIfConfigured(
+                    runOpt.get().agentName(), runOpt.get().agentVersion(), runId, runOpt.get().tenantId(),
+                    runOpt.get().environment(), "COMPLETED", approvedMsg, null, 150, 450,
+                    Map.of("humanApproval", "true")
+            );
             return ResponseEntity
                     .ok(new ApprovalResponse(runId, "COMPLETED", "Human approval granted and workflow completed."));
         } else {
@@ -688,6 +718,11 @@ public class RunLifecycleController {
                     runOpt.get().agentVersion(), runOpt.get().environment(), "REJECTED", runOpt.get().inputPrompt(),
                     rejectMsg, 50, 200, 0.001, rejectMsg, Instant.now(),
                     Map.of("humanApproval", "false")));
+            dispatchSinksIfConfigured(
+                    runOpt.get().agentName(), runOpt.get().agentVersion(), runId, runOpt.get().tenantId(),
+                    runOpt.get().environment(), "REJECTED", null, rejectMsg, 50, 200,
+                    Map.of("humanApproval", "false")
+            );
             return ResponseEntity.ok(new ApprovalResponse(runId, "REJECTED", "Human operator rejected the action."));
         }
     }
@@ -816,5 +851,92 @@ public class RunLifecycleController {
             }
         });
         return emitter;
+    }
+
+    public record EventCallbackRequest(
+            String eventName,
+            String correlationKey,
+            @Nullable String payload
+    ) {}
+
+    public record EventCallbackResponse(
+            String status,
+            String eventName,
+            String correlationKey,
+            String message
+    ) {}
+
+    /**
+     * External Event Ingress Signal / Callback.
+     * Delivers an asynchronous external event to a waiting agent run.
+     */
+    @PostMapping("/events/callback")
+    public ResponseEntity<EventCallbackResponse> deliverEventCallback(@RequestBody EventCallbackRequest request) {
+        String eventName = request.eventName();
+        String correlationKey = request.correlationKey();
+        String payload = request.payload() != null ? request.payload() : "{}";
+
+        if (eventName == null || eventName.isBlank() || correlationKey == null || correlationKey.isBlank()) {
+            return ResponseEntity.badRequest().body(new EventCallbackResponse(
+                    "FAILED", eventName != null ? eventName : "", correlationKey != null ? correlationKey : "",
+                    "eventName and correlationKey must not be blank"
+            ));
+        }
+
+        if (temporalProvider.isConnected()) {
+            try {
+                String workflowId = correlationKey.startsWith("agent-run-") ? correlationKey : "agent-run-" + correlationKey;
+                AgentWorkflow workflow = temporalProvider.client().newWorkflowStub(AgentWorkflow.class, workflowId);
+                workflow.deliverExternalEvent(eventName, correlationKey, payload);
+            } catch (Exception e) {
+                // workflow might not be in running state or fallback
+            }
+        }
+
+        Optional<RunRepository.RunRecord> runOpt = runRepo.getRun(correlationKey);
+        if (runOpt.isPresent()) {
+            checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                    correlationKey,
+                    4,
+                    "event_callback_received",
+                    "{\"event\":\"" + eventName + "\"}",
+                    "[]",
+                    Instant.now()
+            ));
+        }
+
+        return ResponseEntity.ok(new EventCallbackResponse(
+                "DELIVERED",
+                eventName,
+                correlationKey,
+                "Event delivered successfully to correlation key: " + correlationKey
+        ));
+    }
+
+    private void dispatchSinksIfConfigured(
+            String agentName,
+            String version,
+            String runId,
+            String tenantId,
+            String env,
+            String status,
+            @Nullable String output,
+            @Nullable String failureReason,
+            int tokens,
+            long durationMs,
+            Map<String, Object> stateTreeSnapshot) {
+        if (sinkService != null) {
+            Optional<AgentSpec> specOpt = agentRepo.getSpec(tenantId, agentName, version);
+            if (specOpt.isEmpty()) {
+                specOpt = gitopsService.getDevBranch(agentName, "main");
+            }
+            if (specOpt.isPresent() && !specOpt.get().sinks().isEmpty()) {
+                sinkService.dispatchSinks(specOpt.get().sinks(), new com.agentplatform.messaging.sink.AgentOutputSinkService.SinkContext(
+                        runId, tenantId, agentName, version, env,
+                        status, output, failureReason, tokens, durationMs,
+                        stateTreeSnapshot
+                ));
+            }
+        }
     }
 }

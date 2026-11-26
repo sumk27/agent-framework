@@ -103,11 +103,30 @@ public final class SpecParser {
             if (step.subagent() != null && !step.subagent().isBlank()) {
                 continue; // Subagent step delegates to child workflow without a local LLM modelClass
             }
+            if (step.awaitEvent() != null && !step.awaitEvent().isBlank()) {
+                continue; // Await-event step pauses for external event without an LLM modelClass
+            }
             if (step.modelClass() == null || !spec.modelClasses().containsKey(step.modelClass())) {
                 throw new SpecValidationException(String.format(
                     "Step '%s' references undeclared modelClass '%s'. Declared classes: %s",
                     step.id(), step.modelClass(), spec.modelClasses().keySet()
                 ));
+            }
+        }
+
+        // 1.1 Verify trigger types
+        for (var trigger : spec.triggers()) {
+            String t = trigger.type();
+            if (!"kafka".equalsIgnoreCase(t) && !"sqs".equalsIgnoreCase(t) && !"webhook".equalsIgnoreCase(t)) {
+                throw new SpecValidationException("Unsupported trigger type: " + t + ". Allowed: kafka, sqs, webhook");
+            }
+        }
+
+        // 1.2 Verify sink types
+        for (var sink : spec.sinks()) {
+            String s = sink.type();
+            if (!"kafka".equalsIgnoreCase(s) && !"sqs".equalsIgnoreCase(s) && !"sns".equalsIgnoreCase(s) && !"webhook".equalsIgnoreCase(s)) {
+                throw new SpecValidationException("Unsupported sink type: " + s + ". Allowed: kafka, sqs, sns, webhook");
             }
         }
 

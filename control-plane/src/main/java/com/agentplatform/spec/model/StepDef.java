@@ -90,7 +90,15 @@ public record StepDef(
 
     @JsonProperty("historyMode")
     @Nullable
-    String historyMode
+    String historyMode,
+
+    @JsonProperty("awaitEvent")
+    @Nullable
+    String awaitEvent,
+
+    @JsonProperty("eventCorrelationKey")
+    @Nullable
+    String eventCorrelationKey
 ) {
     public StepDef(
         String id,
@@ -99,7 +107,7 @@ public record StepDef(
         List<String> tools,
         int timeoutSeconds
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -111,7 +119,7 @@ public record StepDef(
         @Nullable Map<String, Object> outputSchema,
         @Nullable String next
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, null, null, null, null, null, null, null, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -124,7 +132,7 @@ public record StepDef(
         @Nullable String next,
         @Nullable Double temperature
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, null, null, null, null, null, null, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -139,7 +147,7 @@ public record StepDef(
         @Nullable String directTool,
         @Nullable Map<String, String> branchRoutes
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, null, null, null, null, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -156,7 +164,7 @@ public record StepDef(
         @Nullable String toolChoice,
         @Nullable Boolean parallelToolCalls
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, toolChoice, parallelToolCalls, null, null, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, toolChoice, parallelToolCalls, null, null, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -175,7 +183,7 @@ public record StepDef(
         @Nullable Integer maxRetries,
         @Nullable String onExceeded
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, toolChoice, parallelToolCalls, maxRetries, onExceeded, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, toolChoice, parallelToolCalls, maxRetries, onExceeded, null, null, null, null, null, null, null);
     }
 
     public static StepDef subagent(
@@ -186,7 +194,17 @@ public record StepDef(
         @Nullable String next,
         @Nullable String onError
     ) {
-        return new StepDef(id, null, null, List.of(), 60, null, next, null, null, null, null, null, null, null, subagent, subagentInput, sharedMemoryMount, onError, "latest");
+        return new StepDef(id, null, null, List.of(), 60, null, next, null, null, null, null, null, null, null, subagent, subagentInput, sharedMemoryMount, onError, "latest", null, null);
+    }
+
+    public static StepDef awaitEvent(
+        String id,
+        String eventName,
+        @Nullable String correlationKey,
+        @Nullable String next,
+        @Nullable String onError
+    ) {
+        return new StepDef(id, null, null, List.of(), 3600, null, next, null, null, null, null, null, null, null, null, null, null, onError, "latest", eventName, correlationKey);
     }
 
     public StepDef {

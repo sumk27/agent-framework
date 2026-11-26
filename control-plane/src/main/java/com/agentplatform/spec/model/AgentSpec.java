@@ -80,7 +80,15 @@ public record AgentSpec(
 
     @JsonProperty("maxStepTransitions")
     @Nullable
-    Integer maxStepTransitions
+    Integer maxStepTransitions,
+
+    @JsonProperty("triggers")
+    @Nullable
+    List<TriggerDef> triggers,
+
+    @JsonProperty("sinks")
+    @Nullable
+    List<SinkDef> sinks
 ) {
     public AgentSpec(
         String apiVersion,
@@ -102,7 +110,7 @@ public record AgentSpec(
         MemoryConfig memory,
         NotificationConfig notifications
     ) {
-        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, executionMode, memory, notifications, SubagentsConfig.defaultLimits(), 30);
+        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, executionMode, memory, notifications, SubagentsConfig.defaultLimits(), 30, List.of(), List.of());
     }
 
     public AgentSpec(
@@ -124,7 +132,7 @@ public record AgentSpec(
         @Nullable String executionMode,
         MemoryConfig memory
     ) {
-        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, executionMode, memory, NotificationConfig.empty(), SubagentsConfig.defaultLimits(), 30);
+        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, executionMode, memory, NotificationConfig.empty());
     }
 
     public AgentSpec(
@@ -145,7 +153,7 @@ public record AgentSpec(
         ScheduleConfig schedule,
         @Nullable String executionMode
     ) {
-        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, executionMode, MemoryConfig.disabled(), NotificationConfig.empty(), SubagentsConfig.defaultLimits(), 30);
+        this(apiVersion, kind, metadata, instructions, inputSchema, rbac, modelClasses, steps, caching, compaction, tools, verification, telemetry, hooks, schedule, executionMode, MemoryConfig.disabled());
     }
 
     public AgentSpec(
@@ -205,6 +213,8 @@ public record AgentSpec(
         notifications = notifications == null ? NotificationConfig.empty() : notifications;
         subagents = subagents == null ? SubagentsConfig.defaultLimits() : subagents;
         maxStepTransitions = (maxStepTransitions == null || maxStepTransitions <= 0) ? 30 : maxStepTransitions;
+        triggers = triggers == null ? List.of() : List.copyOf(triggers);
+        sinks = sinks == null ? List.of() : List.copyOf(sinks);
     }
 
     @JsonIgnore

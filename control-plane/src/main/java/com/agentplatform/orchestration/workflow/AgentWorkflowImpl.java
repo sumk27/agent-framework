@@ -33,6 +33,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
     private @Nullable PendingApprovalInfo pendingApproval = null;
     private int totalTokensAccumulated = 0;
     private @Nullable StateTree stateTree = null;
+    private final Map<String, String> receivedEvents = new HashMap<>();
     private final PythonWorkerActivity activity;
     private final HookExecutionEngine hookEngine;
     private final HooksConfig hooksConfig;
@@ -316,6 +317,32 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                     checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                 }
                 finalOutput = stepOutput;
+            } else if (currentStep.awaitEvent() != null && !currentStep.awaitEvent().isBlank()) {
+                // Asynchronous In-Flight Event Signaling (e.g. webhook callback, human external trigger, external event)
+                String eventName = currentStep.awaitEvent();
+                String rawCorrKey = currentStep.eventCorrelationKey() != null ? currentStep.eventCorrelationKey() : runId;
+                String correlationKey = this.stateTree != null ? this.stateTree.resolveText(rawCorrKey) : rawCorrKey;
+                currentStatus = "WAITING_EVENT_" + eventName;
+                String lookupKey = eventName + ":" + correlationKey;
+
+                boolean eventReceived = awaitEventSignal(lookupKey, Duration.ofHours(24));
+                if (!eventReceived || !receivedEvents.containsKey(lookupKey)) {
+                    currentStatus = "EVENT_TIMEOUT";
+                    return new WorkflowExecutionResult(
+                        runId, "FAILED", null, totalTokensAccumulated,
+                        "Timed out awaiting external event '" + eventName + "' with correlation key '" + correlationKey + "'"
+                    );
+                }
+                stepOutput = receivedEvents.remove(lookupKey);
+                if (stepOutput == null) {
+                    stepOutput = "{}";
+                }
+                if (this.stateTree != null) {
+                    this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput, currentStep.historyMode());
+                    checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
+                }
+                finalOutput = stepOutput;
+                currentStatus = "RUNNING";
             } else {
                 if (currentStep.systemPrompt() != null) {
                     String sysPrompt = this.stateTree != null ? this.stateTree.resolveText(currentStep.systemPrompt()) : currentStep.systemPrompt();
@@ -601,6 +628,29 @@ public class AgentWorkflowImpl implements AgentWorkflow {
     public void submitApprovalDecision(HumanApprovalDecision decision) {
         this.pendingApprovalDecision = decision;
         this.isApproved = decision.approved();
+    }
+
+    @Override
+    public void deliverExternalEvent(String eventName, String correlationKey, String payloadJson) {
+        String key = eventName + ":" + correlationKey;
+        this.receivedEvents.put(key, payloadJson != null ? payloadJson : "{}");
+    }
+
+    private boolean awaitEventSignal(String lookupKey, Duration timeout) {
+        try {
+            return Workflow.await(timeout, () -> receivedEvents.containsKey(lookupKey));
+        } catch (Throwable e) {
+            long deadline = System.currentTimeMillis() + Math.min(timeout.toMillis(), 10000);
+            while (System.currentTimeMillis() < deadline && !receivedEvents.containsKey(lookupKey)) {
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            return receivedEvents.containsKey(lookupKey);
+        }
     }
 
     @Override
