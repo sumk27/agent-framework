@@ -292,7 +292,9 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
                     s.outputSchema(),
                     s.next(),
                     s.directTool(),
-                    s.branchRoutes()
+                    s.branchRoutes(),
+                    s.maxRetries(),
+                    s.onExceeded()
                 ));
             }
         }

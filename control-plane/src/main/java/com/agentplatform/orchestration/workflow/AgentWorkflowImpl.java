@@ -103,6 +103,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
         PythonWorkerActivity.StepPlan currentStep = steps.getFirst();
         int stepExecutionIndex = 0;
         int maxStepLimit = 20; // safety ceiling against infinite cyclic transitions
+        Map<String, Integer> stepRetryCounts = new HashMap<>();
 
         while (currentStep != null && stepExecutionIndex < maxStepLimit) {
             stepExecutionIndex++;
@@ -297,12 +298,14 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                 }
             }
 
-            // Determine next step with dynamic Branching & Fast-Close support
+            // Determine next step with dynamic Branching, Loop Guards & Fast-Close support
             String targetStepId = null;
+            boolean matchedBranch = false;
             if (currentStep.branchRoutes() != null && !currentStep.branchRoutes().isEmpty()) {
                 for (Map.Entry<String, String> entry : currentStep.branchRoutes().entrySet()) {
                     if (stepOutput.contains(entry.getKey())) {
                         targetStepId = entry.getValue();
+                        matchedBranch = true;
                         break;
                     }
                 }
@@ -310,6 +313,24 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
             if (targetStepId == null) {
                 targetStepId = currentStep.nextStepId();
+            }
+
+            // Loop Guard: If currentStep has maxRetries specified and a branch route triggered
+            if (currentStep.maxRetries() != null && currentStep.maxRetries() >= 0 && matchedBranch) {
+                int retryCount = stepRetryCounts.getOrDefault(currentStep.stepId(), 0);
+                if (retryCount >= currentStep.maxRetries()) {
+                    if (currentStep.onExceeded() != null && !currentStep.onExceeded().isBlank()) {
+                        targetStepId = currentStep.onExceeded();
+                    } else {
+                        currentStatus = "LOOP_LIMIT_EXCEEDED";
+                        return new WorkflowExecutionResult(
+                            runId, "FAILED", null, totalTokensAccumulated,
+                            "Step '" + currentStep.stepId() + "' exceeded maxRetries (" + currentStep.maxRetries() + ") without onExceeded route"
+                        );
+                    }
+                } else {
+                    stepRetryCounts.put(currentStep.stepId(), retryCount + 1);
+                }
             }
 
             if (targetStepId != null && ("END".equalsIgnoreCase(targetStepId) || "COMPLETE".equalsIgnoreCase(targetStepId) || "STOP".equalsIgnoreCase(targetStepId))) {

@@ -238,6 +238,21 @@ To deliver high-throughput, deterministic, and transparent tool calling across h
     `{"status": "error", "error_code": "TOOL_EXECUTION_FAILURE", "tool": "...", "message": "...", "recoverable": true, "hint": "..."}`
   - Empowers the LLM to self-correct its parameters on turn 2 rather than failing or hallucinating.
 
+---
+
+## 12. Guarded Feedback Loops & Dynamic Step Orchestration
+
+To support resilient generator $\leftrightarrow$ critic feedback loops while preventing runaway token consumption:
+
+- **Per-Step Loop Guards (`maxRetries` & `onExceeded`)**:
+  - Configurable in `StepDef` on cyclic transitions (e.g. `write_code` $\to$ `review_code` $\to$ `write_code`).
+  - `maxRetries`: Specifies the maximum number of times a cyclic branch route can be triggered.
+  - `onExceeded`: Deterministic fallback destination when the retry ceiling is reached (e.g. `escalate_to_human`, fallback recovery step, or `END`).
+  - If `onExceeded` is omitted, the workflow fails fast with a descriptive error message rather than burning through the global execution limit.
+- **Architectural State Isolation**:
+  - Complex data loops and multi-state branches are isolated via **Child Workflows / Subagents**, keeping Temporal workflow histories compact, preventing partial-failure clobbering, and avoiding signal collisions on Human-in-the-Loop approvals.
+
+
 
 
 

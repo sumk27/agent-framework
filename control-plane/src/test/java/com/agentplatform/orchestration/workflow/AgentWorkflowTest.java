@@ -400,4 +400,104 @@ class AgentWorkflowTest {
         assertThat(step1Calls.get()).isEqualTo(1);
         assertThat(step2Calls.get()).isEqualTo(0); // STEP 2 WAS SKIPPED! FAST CLOSE TO END!
     }
+
+    @Test
+    @DisplayName("Guarded Feedback Loop: Step exceeds maxRetries and successfully routes to onExceeded step")
+    void testGuardedFeedbackLoopWithOnExceeded() {
+        AtomicInteger generatorCalls = new AtomicInteger(0);
+        AtomicInteger reviewerCalls = new AtomicInteger(0);
+        AtomicInteger escalationCalls = new AtomicInteger(0);
+
+        PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
+            @Override
+            public AgentPlan loadAgentPlan(String agentName, String environment) {
+                StepPlan s1 = new StepPlan("generator", "FAST_CHEAP", null, List.of(), 0.0, null, "reviewer");
+                StepPlan s2 = new StepPlan(
+                    "reviewer", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
+                    null, Map.of("NEEDS_FIX", "generator"), 2, "escalate_to_human"
+                );
+                StepPlan s3 = new StepPlan("escalate_to_human", "REASONING_HEAVY", null, List.of(), 0.0, null, "END");
+                return new AgentPlan(agentName, "1.0.0", "", List.of(s1, s2, s3), Map.of(), 15);
+            }
+
+            @Override
+            public StepExecutionResult executeModelStep(StepExecutionRequest request) {
+                if ("generator".equals(request.stepId())) {
+                    int run = generatorCalls.incrementAndGet();
+                    return new StepExecutionResult(true, "Generated code v" + run, false, "", Map.of(), 20);
+                } else if ("reviewer".equals(request.stepId())) {
+                    reviewerCalls.incrementAndGet();
+                    // Reviewer always rejects -> triggers retry loop
+                    return new StepExecutionResult(true, "Status: NEEDS_FIX. Syntax issues found.", false, "", Map.of(), 20);
+                } else if ("escalate_to_human".equals(request.stepId())) {
+                    escalationCalls.incrementAndGet();
+                    return new StepExecutionResult(true, "Escalated to human engineer after retries exhausted", false, "", Map.of(), 20);
+                }
+                return new StepExecutionResult(false, "", false, "", Map.of(), 0);
+            }
+
+            @Override
+            public ToolExecutionResult executeTool(ToolExecutionRequest request) {
+                return new ToolExecutionResult(true, "OK", "", 10L);
+            }
+        };
+
+        AgentWorkflowImpl workflow = new AgentWorkflowImpl(new HookExecutionEngine(), HooksConfig.empty(), mockActivity);
+        AgentWorkflow.WorkflowExecutionResult result = workflow.runAgent(
+            "run-loop-guard-1", "loop-agent", "Fix the bug", "prod", "u1", "tok"
+        );
+
+        assertThat(result.status()).isEqualTo("COMPLETED");
+        assertThat(result.finalOutput()).contains("Escalated to human engineer after retries exhausted");
+        // Initial run + 2 retries = 3 generator calls and 3 reviewer calls
+        assertThat(generatorCalls.get()).isEqualTo(3);
+        assertThat(reviewerCalls.get()).isEqualTo(3);
+        assertThat(escalationCalls.get()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Guarded Feedback Loop: Step exceeds maxRetries without onExceeded and fails cleanly")
+    void testGuardedFeedbackLoopExceededWithoutOnExceededFails() {
+        AtomicInteger generatorCalls = new AtomicInteger(0);
+        AtomicInteger reviewerCalls = new AtomicInteger(0);
+
+        PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
+            @Override
+            public AgentPlan loadAgentPlan(String agentName, String environment) {
+                StepPlan s1 = new StepPlan("generator", "FAST_CHEAP", null, List.of(), 0.0, null, "reviewer");
+                StepPlan s2 = new StepPlan(
+                    "reviewer", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
+                    null, Map.of("NEEDS_FIX", "generator"), 1, null // maxRetries: 1, no onExceeded!
+                );
+                return new AgentPlan(agentName, "1.0.0", "", List.of(s1, s2), Map.of(), 15);
+            }
+
+            @Override
+            public StepExecutionResult executeModelStep(StepExecutionRequest request) {
+                if ("generator".equals(request.stepId())) {
+                    generatorCalls.incrementAndGet();
+                    return new StepExecutionResult(true, "Generated code", false, "", Map.of(), 20);
+                } else if ("reviewer".equals(request.stepId())) {
+                    reviewerCalls.incrementAndGet();
+                    return new StepExecutionResult(true, "Status: NEEDS_FIX", false, "", Map.of(), 20);
+                }
+                return new StepExecutionResult(false, "", false, "", Map.of(), 0);
+            }
+
+            @Override
+            public ToolExecutionResult executeTool(ToolExecutionRequest request) {
+                return new ToolExecutionResult(true, "OK", "", 10L);
+            }
+        };
+
+        AgentWorkflowImpl workflow = new AgentWorkflowImpl(new HookExecutionEngine(), HooksConfig.empty(), mockActivity);
+        AgentWorkflow.WorkflowExecutionResult result = workflow.runAgent(
+            "run-loop-guard-fail", "loop-agent", "Fix the bug", "prod", "u1", "tok"
+        );
+
+        assertThat(result.status()).isEqualTo("FAILED");
+        assertThat(result.failureReason()).contains("exceeded maxRetries (1) without onExceeded route");
+        // Initial run + 1 retry = 2 reviewer calls
+        assertThat(reviewerCalls.get()).isEqualTo(2);
+    }
 }

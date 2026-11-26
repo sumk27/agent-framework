@@ -22,7 +22,9 @@ public interface PythonWorkerActivity {
         @Nullable Map<String, Object> outputSchema,
         @Nullable String nextStepId,
         @Nullable String directTool,
-        @Nullable Map<String, String> branchRoutes
+        @Nullable Map<String, String> branchRoutes,
+        @Nullable Integer maxRetries,
+        @Nullable String onExceeded
     ) {
         public StepPlan(
             String stepId,
@@ -33,7 +35,21 @@ public interface PythonWorkerActivity {
             @Nullable Map<String, Object> outputSchema,
             @Nullable String nextStepId
         ) {
-            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, null, null);
+            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, null, null, null, null);
+        }
+
+        public StepPlan(
+            String stepId,
+            String modelClass,
+            @Nullable String systemPrompt,
+            List<String> tools,
+            @Nullable Double temperature,
+            @Nullable Map<String, Object> outputSchema,
+            @Nullable String nextStepId,
+            @Nullable String directTool,
+            @Nullable Map<String, String> branchRoutes
+        ) {
+            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, directTool, branchRoutes, null, null);
         }
     }
 

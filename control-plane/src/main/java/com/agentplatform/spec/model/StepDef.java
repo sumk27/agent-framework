@@ -58,7 +58,15 @@ public record StepDef(
 
     @JsonProperty("parallelToolCalls")
     @Nullable
-    Boolean parallelToolCalls
+    Boolean parallelToolCalls,
+
+    @JsonProperty("maxRetries")
+    @Nullable
+    Integer maxRetries,
+
+    @JsonProperty("onExceeded")
+    @Nullable
+    String onExceeded
 ) {
     public StepDef(
         String id,
@@ -67,7 +75,7 @@ public record StepDef(
         List<String> tools,
         int timeoutSeconds
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, null, null, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, null, null, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -79,7 +87,7 @@ public record StepDef(
         @Nullable Map<String, Object> outputSchema,
         @Nullable String next
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, null, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, null, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -92,7 +100,7 @@ public record StepDef(
         @Nullable String next,
         @Nullable Double temperature
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, null, null, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, null, null, null, null, null, null);
     }
 
     public StepDef(
@@ -107,7 +115,24 @@ public record StepDef(
         @Nullable String directTool,
         @Nullable Map<String, String> branchRoutes
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, null, null, null, null);
+    }
+
+    public StepDef(
+        String id,
+        String modelClass,
+        @Nullable String systemPrompt,
+        List<String> tools,
+        int timeoutSeconds,
+        @Nullable Map<String, Object> outputSchema,
+        @Nullable String next,
+        @Nullable Double temperature,
+        @Nullable String directTool,
+        @Nullable Map<String, String> branchRoutes,
+        @Nullable String toolChoice,
+        @Nullable Boolean parallelToolCalls
+    ) {
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, outputSchema, next, temperature, directTool, branchRoutes, toolChoice, parallelToolCalls, null, null);
     }
 
     public StepDef {
