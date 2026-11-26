@@ -5,6 +5,7 @@ Enforces execution timeouts, input argument mapping, and error isolation.
 
 import asyncio
 import inspect
+import contextvars
 from typing import Any, Dict, Optional
 from agent_worker.tool_loader import ToolMetadata
 from agent_worker.sandbox_guard import (
@@ -289,8 +290,9 @@ class ToolSandbox:
             else:
                 # Run synchronous function in default thread pool to avoid blocking the event loop
                 loop = asyncio.get_running_loop()
+                ctx = contextvars.copy_context()
                 output = await asyncio.wait_for(
-                    loop.run_in_executor(None, _sync_exec),
+                    loop.run_in_executor(None, ctx.run, _sync_exec),
                     timeout=timeout_seconds
                 )
 

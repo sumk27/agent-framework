@@ -302,7 +302,7 @@ class CodeModeRunner:
             "__name__": "__main__",
             "__builtins__": {
                 k: v for k, v in __builtins__.__dict__.items()
-                if k not in {"eval", "exec", "compile", "__import__", "open", "input", "breakpoint"}
+                if k not in {"eval", "exec", "compile", "__import__", "open", "input", "breakpoint", "getattr", "setattr", "delattr", "type"}
             } if hasattr(__builtins__, "__dict__") else __builtins__,
             "mcp": bridge,
             "session": session_dict,
