@@ -361,13 +361,9 @@ public class ToolExecutionController {
                                         localTools, current.tools().mcp(), current.tools().http(),
                                         current.tools().catalog());
 
-                        AgentSpec updatedSpec = new AgentSpec(
-                                        current.apiVersion(), current.kind(), current.metadata(),
-                                        current.instructions(), current.inputSchema(),
-                                        current.rbac(), current.modelClasses(), current.steps(), current.caching(),
-                                        current.compaction(),
-                                        newTools, current.verification(), current.telemetry(), current.hooks(),
-                                        current.schedule(), current.executionMode());
+                        AgentSpec updatedSpec = current.toBuilder()
+                                        .tools(newTools)
+                                        .build();
 
                         gitopsService.deployToDev(branch, updatedSpec);
                         return ResponseEntity.ok(Map.of(

@@ -58,23 +58,12 @@ class GitOpsDiffApiTest {
             List.of("prod"),
             VersionMigrationPolicy.PIN_TO_OLD
         );
-        return new AgentSpec(
-            "agentplatform.io/v1alpha1",
-            "AgentSpec",
-            metadata,
-            instructions,
-            null,
-            null,
-            Map.of("FAST_CHEAP", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 1000, List.of(), null)),
-            steps,
-            null,
-            null,
-            ToolCollectionDef.empty(),
-            null,
-            null,
-            null,
-            null
-        );
+        return AgentSpec.builder(metadata)
+            .instructions(instructions)
+            .modelClasses(Map.of("FAST_CHEAP", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 1000, List.of(), null)))
+            .steps(steps)
+            .tools(ToolCollectionDef.empty())
+            .build();
     }
 
     @Test

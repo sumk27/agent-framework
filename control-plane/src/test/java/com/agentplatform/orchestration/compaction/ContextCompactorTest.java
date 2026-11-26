@@ -18,18 +18,11 @@ class ContextCompactorTest {
     private final ContextCompactor compactor = new ContextCompactor();
 
     private AgentSpec buildSpecWithCompaction(boolean enabled, int maxTurns, int targetTokens, List<String> anchors) {
-        return new AgentSpec(
-            "v1", "Agent",
-            new MetadataDef("compaction-test-agent", "1.0.0", null, "dev", "test-team", "Test Agent", List.of()),
-            "System instructions",
-            null,
-            null,
-            Map.of(),
-            List.of(),
-            null,
-            new CompactionConfig(enabled, "rolling_summary", maxTurns, targetTokens, null, anchors),
-            null, null, null, null, null, "tool_calling", null
-        );
+        return AgentSpec.builder(new MetadataDef("compaction-test-agent", "1.0.0", null, "dev", "test-team", "Test Agent", List.of()))
+            .instructions("System instructions")
+            .compaction(new CompactionConfig(enabled, "rolling_summary", maxTurns, targetTokens, null, anchors))
+            .executionMode("tool_calling")
+            .build();
     }
 
     @Test

@@ -46,6 +46,27 @@ modelClasses:
     modelName: claude-3-7-sonnet
     temperature: 0.2
 
+triggers:
+  - type: sqs
+    enabled: true
+    queueUrl: "https://sqs.us-east-1.amazonaws.com/123456789012/customer-support-inbound.fifo"
+    queueName: "customer-support-inbound.fifo"
+    idempotencyKey: "$.ticketId"
+    inputMapping:
+      prompt: "$.inquiry"
+      customerId: "$.customerId"
+      orderId: "$.orderId"
+
+sinks:
+  - type: webhook
+    enabled: true
+    url: "https://api.company.com/webhooks/support-resolved"
+    condition: "status == 'COMPLETED'"
+    payload:
+      agent: "{{context.agentName}}"
+      status: "{{context.status}}"
+      resolution: "{{context.finalOutput}}"
+
 steps:
   - id: triage
     modelClass: FAST_CHEAP

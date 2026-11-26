@@ -18,19 +18,13 @@ class DynamoAgentRepositoryTest {
     void testDynamoAgentRepositoryOperations() {
         DynamoAgentRepository repo = new DynamoAgentRepository();
 
-        AgentSpec specV1 = new AgentSpec(
-            "agentplatform.io/v1alpha1",
-            "AgentSpec",
-            new MetadataDef("order-bot", "v1.0.0", "v1.0.0", "dev", "author", "Order assistant", List.of("orders")),
-            null, Map.of(), List.of(), null, null, null, null, null, null, null
-        );
+        AgentSpec specV1 = AgentSpec.builder(
+            new MetadataDef("order-bot", "v1.0.0", "v1.0.0", "dev", "author", "Order assistant", List.of("orders"))
+        ).build();
 
-        AgentSpec specV2 = new AgentSpec(
-            "agentplatform.io/v1alpha1",
-            "AgentSpec",
-            new MetadataDef("order-bot", "v2.0.0", "v1.0.0", "dev", "author", "Upgraded order assistant", List.of("orders")),
-            null, Map.of(), List.of(), null, null, null, null, null, null, null
-        );
+        AgentSpec specV2 = AgentSpec.builder(
+            new MetadataDef("order-bot", "v2.0.0", "v1.0.0", "dev", "author", "Upgraded order assistant", List.of("orders"))
+        ).build();
 
         repo.saveSpec("acme-corp", specV1);
         repo.saveSpec("acme-corp", specV2);

@@ -28,6 +28,25 @@ modelClasses:
     temperature: 0.2
     maxTokens: 2000
 
+triggers:
+  - type: webhook
+    enabled: true
+    filter: "$.type == 'knowledge_query'"
+    idempotencyKey: "$.queryId"
+    inputMapping:
+      prompt: "$.question"
+
+sinks:
+  - type: kafka
+    enabled: true
+    topic: "rag.query.completed"
+    condition: "status == 'COMPLETED'"
+    key: "{{context.agentName}}"
+    payload:
+      runId: "{{context.runId}}"
+      status: "{{context.status}}"
+      answer: "{{context.finalOutput}}"
+
 steps:
   - id: retrieve_and_synthesize
     modelClass: SYNTHESIZER

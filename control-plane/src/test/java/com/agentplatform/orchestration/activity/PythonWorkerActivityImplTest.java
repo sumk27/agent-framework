@@ -101,25 +101,16 @@ class PythonWorkerActivityImplTest {
         com.agentplatform.spec.model.LocalToolDef customTool = new com.agentplatform.spec.model.LocalToolDef(
             "calc_vat", "tools.py:calc_vat", null, "Calculates VAT", Map.of(), false, 30, null
         );
-        com.agentplatform.spec.model.AgentSpec spec = new com.agentplatform.spec.model.AgentSpec(
-            "agentplatform.io/v1alpha1",
-            "AgentSpec",
+        com.agentplatform.spec.model.AgentSpec spec = com.agentplatform.spec.model.AgentSpec.builder(
             new com.agentplatform.spec.model.MetadataDef(
                 "finance-agent", "1.0.0", null, "prod", "finance-team", "Finance Bot", List.of()
-            ),
-            "Always follow GAAP accounting standards.",
-            Map.of(),
-            com.agentplatform.spec.model.RBACConfig.defaultOpen(),
-            Map.of("REASONING_HEAVY", customModel),
-            List.of(),
-            com.agentplatform.spec.model.CacheConfig.defaultDisabled(),
-            com.agentplatform.spec.model.CompactionConfig.defaultDisabled(),
-            new com.agentplatform.spec.model.ToolCollectionDef(List.of(customTool), List.of(), List.of(), List.of()),
-            com.agentplatform.spec.model.VerificationConfig.empty(),
-            com.agentplatform.spec.model.TelemetryConfig.defaultEnabled(),
-            com.agentplatform.spec.model.HooksConfig.empty(),
-            com.agentplatform.spec.model.ScheduleConfig.empty()
-        );
+            ))
+            .instructions("Always follow GAAP accounting standards.")
+            .inputSchema(Map.of())
+            .rbac(com.agentplatform.spec.model.RBACConfig.defaultOpen())
+            .modelClasses(Map.of("REASONING_HEAVY", customModel))
+            .tools(new com.agentplatform.spec.model.ToolCollectionDef(List.of(customTool), List.of(), List.of(), List.of()))
+            .build();
         storage.saveSpec("default-tenant", spec);
 
         java.util.concurrent.atomic.AtomicReference<LLMRequest> capturedRequest = new java.util.concurrent.atomic.AtomicReference<>();

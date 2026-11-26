@@ -39,34 +39,19 @@ class CatalogSpecResolutionTest {
             "catalog:models/reasoning-heavy"
         );
 
-        StepDef stepWithTemp = new StepDef(
-            "step-1",
-            "REASONING_HEAVY",
-            "Solve dispute",
-            List.of("calculate_vat"),
-            30,
-            null,
-            null,
-            0.0 // Step-level precision override
-        );
+        StepDef stepWithTemp = StepDef.builder("step-1")
+            .modelClass("REASONING_HEAVY")
+            .systemPrompt("Solve dispute")
+            .tools(List.of("calculate_vat"))
+            .timeoutSeconds(30)
+            .temperature(0.0)
+            .build();
 
-        AgentSpec rawSpec = new AgentSpec(
-            "agentplatform.io/v1alpha1",
-            "AgentSpec",
-            new MetadataDef("test-overlay-agent", "1.0.0", null, "dev", "tester", "Test Agent", List.of()),
-            null,
-            null,
-            null,
-            Map.of("REASONING_HEAVY", overlayDef),
-            List.of(stepWithTemp),
-            null,
-            null,
-            new ToolCollectionDef(List.of(), List.of(), List.of(), List.of("calculate_vat")),
-            null,
-            null,
-            null,
-            null
-        );
+        AgentSpec rawSpec = AgentSpec.builder(new MetadataDef("test-overlay-agent", "1.0.0", null, "dev", "tester", "Test Agent", List.of()))
+            .modelClasses(Map.of("REASONING_HEAVY", overlayDef))
+            .steps(List.of(stepWithTemp))
+            .tools(new ToolCollectionDef(List.of(), List.of(), List.of(), List.of("calculate_vat")))
+            .build();
 
         // Perform Upfront Resolution at Load Time
         AgentSpec resolved = catalogService.resolveSpec(rawSpec, "fintech-tenant");

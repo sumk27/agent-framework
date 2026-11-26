@@ -49,62 +49,29 @@ class AgentRuntimeControllerCodeModeTest {
             agentRepo, gitopsService, sessionRouter, llmService, telemetryService, null, codeModeEngine
         );
 
-        codeModeSpec = new AgentSpec(
-            "agentplatform.io/v1",
-            "AgentSpec",
-            new MetadataDef("code-agent", "1.0.0", "1.0.0", "prod", "system", "Code mode agent", List.of()),
-            "Process big queries.",
-            null,
-            RBACConfig.defaultOpen(),
-            Map.of("fast", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 2000, List.of(), null)),
-            List.of(),
-            CacheConfig.defaultDisabled(),
-            CompactionConfig.defaultDisabled(),
-            new ToolCollectionDef(List.of(), List.of(), List.of(), List.of()),
-            VerificationConfig.empty(),
-            TelemetryConfig.defaultEnabled(),
-            HooksConfig.empty(),
-            ScheduleConfig.empty(),
-            "code_mode"
-        );
+        codeModeSpec = AgentSpec.builder(new MetadataDef("code-agent", "1.0.0", "1.0.0", "prod", "system", "Code mode agent", List.of()))
+            .instructions("Process big queries.")
+            .rbac(RBACConfig.defaultOpen())
+            .modelClasses(Map.of("fast", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 2000, List.of(), null)))
+            .tools(ToolCollectionDef.empty())
+            .executionMode("code_mode")
+            .build();
 
-        reactSpec = new AgentSpec(
-            "agentplatform.io/v1",
-            "AgentSpec",
-            new MetadataDef("react-agent", "1.0.0", "1.0.0", "prod", "system", "React agent", List.of()),
-            "Chat with user.",
-            null,
-            RBACConfig.defaultOpen(),
-            Map.of("fast", new ModelClassDef("openai", "gpt-4o-mini", 0.7, 1.0, 2000, List.of(), null)),
-            List.of(),
-            CacheConfig.defaultDisabled(),
-            CompactionConfig.defaultDisabled(),
-            new ToolCollectionDef(List.of(), List.of(), List.of(), List.of()),
-            VerificationConfig.empty(),
-            TelemetryConfig.defaultEnabled(),
-            HooksConfig.empty(),
-            ScheduleConfig.empty(),
-            "react"
-        );
+        reactSpec = AgentSpec.builder(new MetadataDef("react-agent", "1.0.0", "1.0.0", "prod", "system", "React agent", List.of()))
+            .instructions("Chat with user.")
+            .rbac(RBACConfig.defaultOpen())
+            .modelClasses(Map.of("fast", new ModelClassDef("openai", "gpt-4o-mini", 0.7, 1.0, 2000, List.of(), null)))
+            .tools(ToolCollectionDef.empty())
+            .executionMode("react")
+            .build();
 
-        toolCallingSpec = new AgentSpec(
-            "agentplatform.io/v1",
-            "AgentSpec",
-            new MetadataDef("tool-agent", "1.0.0", "1.0.0", "prod", "system", "Tool calling agent", List.of()),
-            "Chat with user using standard tool calling.",
-            null,
-            RBACConfig.defaultOpen(),
-            Map.of("fast", new ModelClassDef("openai", "gpt-4o-mini", 0.7, 1.0, 2000, List.of(), null)),
-            List.of(),
-            CacheConfig.defaultDisabled(),
-            CompactionConfig.defaultDisabled(),
-            new ToolCollectionDef(List.of(), List.of(), List.of(), List.of()),
-            VerificationConfig.empty(),
-            TelemetryConfig.defaultEnabled(),
-            HooksConfig.empty(),
-            ScheduleConfig.empty(),
-            "tool_calling"
-        );
+        toolCallingSpec = AgentSpec.builder(new MetadataDef("tool-agent", "1.0.0", "1.0.0", "prod", "system", "Tool calling agent", List.of()))
+            .instructions("Chat with user using standard tool calling.")
+            .rbac(RBACConfig.defaultOpen())
+            .modelClasses(Map.of("fast", new ModelClassDef("openai", "gpt-4o-mini", 0.7, 1.0, 2000, List.of(), null)))
+            .tools(ToolCollectionDef.empty())
+            .executionMode("tool_calling")
+            .build();
     }
 
     @Test

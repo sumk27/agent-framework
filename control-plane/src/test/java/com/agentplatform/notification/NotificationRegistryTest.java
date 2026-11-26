@@ -24,26 +24,11 @@ class NotificationRegistryTest {
     }
 
     private AgentSpec createSpec(String name, String ownerGroup, List<String> channels, List<String> events) {
-        return new AgentSpec(
-                "agentplatform.io/v1alpha1",
-                "AgentSpec",
-                new MetadataDef(name, "1.0.0", null, "dev", "author", "desc", List.of()),
-                null,
-                null,
-                new RBACConfig(ownerGroup, List.of(ownerGroup), List.of(), true),
-                Map.of(),
-                List.of(),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                "tool_calling",
-                null,
-                new NotificationConfig(channels, events)
-        );
+        return AgentSpec.builder(new MetadataDef(name, "1.0.0", null, "dev", "author", "desc", List.of()))
+            .rbac(new RBACConfig(ownerGroup, List.of(ownerGroup), List.of(), true))
+            .executionMode("tool_calling")
+            .notifications(new NotificationConfig(channels, events))
+            .build();
     }
 
     @Test

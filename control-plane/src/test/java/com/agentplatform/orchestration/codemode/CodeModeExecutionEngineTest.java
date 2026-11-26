@@ -35,24 +35,13 @@ class CodeModeExecutionEngineTest {
         List<LocalToolDef> localTools = List.of(new LocalToolDef("calc_vat", null, "def run(): pass", "Calculates VAT", Map.of("properties", Map.of("amount", Map.of("type", "number"))), false, 30, null));
         List<MCPDef> mcpTools = List.of(new MCPDef("postgres", "global", "http", null, "http://pg:8000", Map.of(), List.of(), false, "/health", false));
 
-        spec = new AgentSpec(
-            "agentplatform.io/v1",
-            "AgentSpec",
-            new MetadataDef("finance-agent", "1.0.0", "1.0.0", "prod", "system", "Test agent", List.of()),
-            "Execute financial audits.",
-            null,
-            RBACConfig.defaultOpen(),
-            Map.of("fast", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 2000, List.of(), null)),
-            List.of(),
-            CacheConfig.defaultDisabled(),
-            CompactionConfig.defaultDisabled(),
-            new ToolCollectionDef(localTools, mcpTools, List.of(), List.of()),
-            VerificationConfig.empty(),
-            TelemetryConfig.defaultEnabled(),
-            HooksConfig.empty(),
-            ScheduleConfig.empty(),
-            "code_mode"
-        );
+        spec = AgentSpec.builder(new MetadataDef("finance-agent", "1.0.0", "1.0.0", "prod", "system", "Test agent", List.of()))
+            .instructions("Execute financial audits.")
+            .rbac(RBACConfig.defaultOpen())
+            .modelClasses(Map.of("fast", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 2000, List.of(), null)))
+            .tools(new ToolCollectionDef(localTools, mcpTools, List.of(), List.of()))
+            .executionMode("code_mode")
+            .build();
     }
 
     @Test

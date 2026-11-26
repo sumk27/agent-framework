@@ -8,6 +8,7 @@ import com.agentplatform.llm.LLMResponse;
 import com.agentplatform.llm.OutputSchemaValidator;
 import com.agentplatform.orchestration.codemode.CodeModeExecutionEngine;
 import com.agentplatform.repository.AgentRepository;
+import com.agentplatform.skills.registry.SkillRegistry;
 import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.spec.model.ModelClassDef;
 import com.agentplatform.telemetry.OpenTelemetryGenAIService;
@@ -37,6 +38,7 @@ public class AgentRuntimeController {
     private final OpenTelemetryGenAIService telemetryService;
     private final @Nullable ToolExecutionController toolExecutionController;
     private final @Nullable CodeModeExecutionEngine codeModeExecutionEngine;
+    private final @Nullable SkillRegistry skillRegistry;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
 
     public AgentRuntimeController(
@@ -45,7 +47,7 @@ public class AgentRuntimeController {
             SessionRouter sessionRouter,
             LLMProviderService llmService,
             OpenTelemetryGenAIService telemetryService) {
-        this(agentRepo, gitopsService, sessionRouter, llmService, telemetryService, null, null);
+        this(agentRepo, gitopsService, sessionRouter, llmService, telemetryService, null, null, null);
     }
 
     public AgentRuntimeController(
@@ -55,7 +57,18 @@ public class AgentRuntimeController {
             LLMProviderService llmService,
             OpenTelemetryGenAIService telemetryService,
             @Nullable ToolExecutionController toolExecutionController) {
-        this(agentRepo, gitopsService, sessionRouter, llmService, telemetryService, toolExecutionController, null);
+        this(agentRepo, gitopsService, sessionRouter, llmService, telemetryService, toolExecutionController, null, null);
+    }
+
+    public AgentRuntimeController(
+            AgentRepository agentRepo,
+            GitOpsSyncService gitopsService,
+            SessionRouter sessionRouter,
+            LLMProviderService llmService,
+            OpenTelemetryGenAIService telemetryService,
+            @Nullable ToolExecutionController toolExecutionController,
+            @Nullable CodeModeExecutionEngine codeModeExecutionEngine) {
+        this(agentRepo, gitopsService, sessionRouter, llmService, telemetryService, toolExecutionController, codeModeExecutionEngine, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -66,7 +79,8 @@ public class AgentRuntimeController {
             LLMProviderService llmService,
             OpenTelemetryGenAIService telemetryService,
             @Nullable ToolExecutionController toolExecutionController,
-            @Nullable CodeModeExecutionEngine codeModeExecutionEngine) {
+            @Nullable CodeModeExecutionEngine codeModeExecutionEngine,
+            @Nullable SkillRegistry skillRegistry) {
         this.agentRepo = agentRepo;
         this.gitopsService = gitopsService;
         this.sessionRouter = sessionRouter;
@@ -74,6 +88,7 @@ public class AgentRuntimeController {
         this.telemetryService = telemetryService;
         this.toolExecutionController = toolExecutionController;
         this.codeModeExecutionEngine = codeModeExecutionEngine;
+        this.skillRegistry = skillRegistry;
     }
 
     public record ChatCompletionRequest(
@@ -182,20 +197,55 @@ public class AgentRuntimeController {
                 : (stepTemp != null ? stepTemp : modelClass.effectiveTemperature());
         List<Map<String, Object>> toolsList = buildToolDefinitions(specOpt);
         java.util.function.BiFunction<String, Map<String, Object>, String> toolExecutor = null;
-        if (toolExecutionController != null) {
+        if (toolExecutionController != null || skillRegistry != null) {
             toolExecutor = (tName, tArgs) -> {
-                try {
-                    ToolExecutionController.ExecuteToolRequest req = new ToolExecutionController.ExecuteToolRequest(
-                            tName, tArgs, "chat_" + UUID.randomUUID().toString().substring(0, 8), null, null);
-                    ResponseEntity<ToolExecutionController.ExecuteToolResponse> resp = toolExecutionController
-                            .executeToolWithHooks(agentName, req);
-                    if (resp.getBody() != null && resp.getBody().output() != null) {
-                        return String.valueOf(resp.getBody().output());
+                if ("find_skills".equals(tName) && skillRegistry != null) {
+                    String q = tArgs.get("query") != null ? String.valueOf(tArgs.get("query")) : "";
+                    var found = skillRegistry.searchSkills(q);
+                    var summaries = found.stream().map(s -> Map.of(
+                        "name", s.name(),
+                        "description", s.description(),
+                        "tools", s.tools()
+                    )).toList();
+                    try {
+                        return objectMapper.writeValueAsString(summaries);
+                    } catch (Exception e) {
+                        return "[]";
                     }
-                    return "{}";
-                } catch (Exception e) {
-                    return "{\"error\": \"" + e.getMessage() + "\"}";
                 }
+                if ("load_skill".equals(tName) && skillRegistry != null) {
+                    String skillName = String.valueOf(tArgs.get("skill_name"));
+                    var opt = skillRegistry.getSkill(skillName);
+                    if (opt.isPresent()) {
+                        var s = opt.get();
+                        try {
+                            return objectMapper.writeValueAsString(Map.of(
+                                "name", s.name(),
+                                "description", s.description(),
+                                "instructions", s.instructions(),
+                                "tools", s.tools()
+                            ));
+                        } catch (Exception e) {
+                            return "{\"error\": \"" + e.getMessage() + "\"}";
+                        }
+                    }
+                    return "{\"error\": \"Skill not found: " + skillName + "\"}";
+                }
+                if (toolExecutionController != null) {
+                    try {
+                        ToolExecutionController.ExecuteToolRequest req = new ToolExecutionController.ExecuteToolRequest(
+                                tName, tArgs, "chat_" + UUID.randomUUID().toString().substring(0, 8), null, null);
+                        ResponseEntity<ToolExecutionController.ExecuteToolResponse> resp = toolExecutionController
+                                .executeToolWithHooks(agentName, req);
+                        if (resp.getBody() != null && resp.getBody().output() != null) {
+                            return String.valueOf(resp.getBody().output());
+                        }
+                        return "{}";
+                    } catch (Exception e) {
+                        return "{\"error\": \"" + e.getMessage() + "\"}";
+                    }
+                }
+                return "{}";
             };
         }
 
@@ -485,6 +535,35 @@ public class AgentRuntimeController {
                                                     "Maximum lines to read (default 50)")),
                                     "required", List.of("scratch_ref")))));
         }
+        if (skillRegistry != null) {
+            toolsList.add(Map.of(
+                    "type", "function",
+                    "function", Map.of(
+                            "name", "find_skills",
+                            "description", "Searches the platform's open-standard skills registry for domain playbooks and testing guidelines.",
+                            "parameters", Map.of(
+                                    "type", "object",
+                                    "properties", Map.of(
+                                            "query", Map.of("type", "string", "description", "Search query or domain keyword (e.g. tdd, postgres, git)")
+                                    )
+                            )
+                    )
+            ));
+            toolsList.add(Map.of(
+                    "type", "function",
+                    "function", Map.of(
+                            "name", "load_skill",
+                            "description", "Loads the operational instructions and rules of an open-standard skill into context.",
+                            "parameters", Map.of(
+                                    "type", "object",
+                                    "properties", Map.of(
+                                            "skill_name", Map.of("type", "string", "description", "Exact name of the skill to load")
+                                    ),
+                                    "required", List.of("skill_name")
+                            )
+                    )
+            ));
+        }
         return toolsList;
     }
 
@@ -520,6 +599,17 @@ public class AgentRuntimeController {
 
         // Anchor preservation: pin immutable safety constraints outside summarization
         // block
+        if (specOpt.isPresent() && !specOpt.get().skills().isEmpty() && skillRegistry != null) {
+            StringBuilder skillsSection = new StringBuilder("\n\n## Active Skills & Domain Playbooks\n");
+            for (String skillName : specOpt.get().skills()) {
+                skillRegistry.getSkill(skillName).ifPresent(skill -> {
+                    skillsSection.append("\n### Skill: ").append(skill.name()).append("\n")
+                        .append(skill.instructions().trim()).append("\n");
+                });
+            }
+            baseInstructions += skillsSection.toString();
+        }
+
         if (specOpt.isPresent() && !specOpt.get().compaction().immutableAnchors().isEmpty()) {
             StringBuilder anchors = new StringBuilder("\n\n[IMMUTABLE SAFETY CONSTRAINTS & ANCHORS]:\n");
             for (String anchor : specOpt.get().compaction().immutableAnchors()) {

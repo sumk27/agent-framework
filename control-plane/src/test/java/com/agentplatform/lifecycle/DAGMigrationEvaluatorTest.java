@@ -24,23 +24,11 @@ class DAGMigrationEvaluatorTest {
             List.of(),
             policy
         );
-        return new AgentSpec(
-            "agentplatform.io/v1alpha1",
-            "AgentSpec",
-            metadata,
-            "You are an order bot",
-            null,
-            null,
-            Map.of("FAST_CHEAP", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 1000, List.of(), null)),
-            steps,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null
-        );
+        return AgentSpec.builder(metadata)
+            .instructions("You are an order bot")
+            .modelClasses(Map.of("FAST_CHEAP", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 1000, List.of(), null)))
+            .steps(steps)
+            .build();
     }
 
     @Test
@@ -110,8 +98,8 @@ class DAGMigrationEvaluatorTest {
     @Test
     @DisplayName("TRANSFER_TO_NEW falls back to PIN_TO_OLD when step switched between directTool and LLM")
     void testTransferToNewIncompatibleExecutionMode() {
-        StepDef step1Old = new StepDef("lookup", null, null, List.of(), 60, null, null, null, "order_query", null);
-        StepDef step1New = new StepDef("lookup", "FAST_CHEAP", null, List.of(), 60, null, null, null, null, null);
+        StepDef step1Old = StepDef.directTool("lookup", "order_query", 60);
+        StepDef step1New = new StepDef("lookup", "FAST_CHEAP", null, List.of(), 60);
 
         AgentSpec v1 = buildSpec("1.0.0", VersionMigrationPolicy.PIN_TO_OLD, List.of(step1Old));
         AgentSpec v2 = buildSpec("2.0.0", VersionMigrationPolicy.TRANSFER_TO_NEW, List.of(step1New));

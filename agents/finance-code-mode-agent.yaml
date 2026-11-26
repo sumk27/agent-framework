@@ -29,6 +29,28 @@ modelClasses:
     temperature: 0.1
     maxTokens: 2500
 
+triggers:
+  - type: kafka
+    enabled: true
+    topic: "finance.ledger.reconcile"
+    idempotencyKey: "$.batchId"
+    filter: "$.action == 'reconcile'"
+    inputMapping:
+      prompt: "$.instructions"
+      batchId: "$.batchId"
+
+sinks:
+  - type: sqs
+    enabled: true
+    queueUrl: "https://sqs.us-east-1.amazonaws.com/123456789012/finance-reconciled.fifo"
+    queueName: "finance-reconciled.fifo"
+    condition: "status == 'COMPLETED'"
+    payload:
+      agent: "{{context.agentName}}"
+      batchId: "{{context.input.batchId}}"
+      status: "{{context.status}}"
+      summary: "{{context.finalOutput}}"
+
 steps:
   - id: reconcile_ledger
     modelClass: CODE_REASONER

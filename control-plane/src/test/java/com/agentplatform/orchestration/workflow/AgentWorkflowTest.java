@@ -298,17 +298,7 @@ class AgentWorkflowTest {
             @Override
             public AgentPlan loadAgentPlan(String agentName, String environment) {
                 // Step 1: directTool = lookup_order (NO LLM modelClass required!)
-                StepPlan directStep = new StepPlan(
-                    "fetch_data",
-                    "DIRECT",
-                    null,
-                    List.of("lookup_order"),
-                    null,
-                    null,
-                    "END",
-                    "lookup_order",
-                    null
-                );
+                StepPlan directStep = StepPlan.directTool("fetch_data", "lookup_order", "END");
                 return new AgentPlan(agentName, "1.0.0", "", List.of(directStep), Map.of(), 5);
             }
 
@@ -347,17 +337,12 @@ class AgentWorkflowTest {
             @Override
             public AgentPlan loadAgentPlan(String agentName, String environment) {
                 // Step 1: Branches to END if output contains RESOLVED, else escalates to step_dispute
-                StepPlan s1 = new StepPlan(
-                    "triage",
-                    "FAST_CHEAP",
-                    null,
-                    List.of(),
-                    0.0,
-                    null,
-                    "step_dispute",
-                    null,
-                    Map.of("RESOLVED", "END", "ESCALATE", "step_dispute")
-                );
+                StepPlan s1 = StepPlan.builder("triage")
+                    .modelClass("FAST_CHEAP")
+                    .temperature(0.0)
+                    .nextStepId("step_dispute")
+                    .branchRoutes(Map.of("RESOLVED", "END", "ESCALATE", "step_dispute"))
+                    .build();
                 StepPlan s2 = new StepPlan(
                     "step_dispute",
                     "REASONING_HEAVY",
@@ -412,10 +397,14 @@ class AgentWorkflowTest {
             @Override
             public AgentPlan loadAgentPlan(String agentName, String environment) {
                 StepPlan s1 = new StepPlan("generator", "FAST_CHEAP", null, List.of(), 0.0, null, "reviewer");
-                StepPlan s2 = new StepPlan(
-                    "reviewer", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
-                    null, Map.of("NEEDS_FIX", "generator"), 2, "escalate_to_human"
-                );
+                StepPlan s2 = StepPlan.builder("reviewer")
+                    .modelClass("FAST_CHEAP")
+                    .temperature(0.0)
+                    .nextStepId("END")
+                    .branchRoutes(Map.of("NEEDS_FIX", "generator"))
+                    .maxRetries(2)
+                    .onExceeded("escalate_to_human")
+                    .build();
                 StepPlan s3 = new StepPlan("escalate_to_human", "REASONING_HEAVY", null, List.of(), 0.0, null, "END");
                 return new AgentPlan(agentName, "1.0.0", "", List.of(s1, s2, s3), Map.of(), 15);
             }
@@ -465,10 +454,13 @@ class AgentWorkflowTest {
             @Override
             public AgentPlan loadAgentPlan(String agentName, String environment) {
                 StepPlan s1 = new StepPlan("generator", "FAST_CHEAP", null, List.of(), 0.0, null, "reviewer");
-                StepPlan s2 = new StepPlan(
-                    "reviewer", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
-                    null, Map.of("NEEDS_FIX", "generator"), 1, null // maxRetries: 1, no onExceeded!
-                );
+                StepPlan s2 = StepPlan.builder("reviewer")
+                    .modelClass("FAST_CHEAP")
+                    .temperature(0.0)
+                    .nextStepId("END")
+                    .branchRoutes(Map.of("NEEDS_FIX", "generator"))
+                    .maxRetries(1)
+                    .build();
                 return new AgentPlan(agentName, "1.0.0", "", List.of(s1, s2), Map.of(), 15);
             }
 
@@ -508,10 +500,12 @@ class AgentWorkflowTest {
             @Override
             public AgentPlan loadAgentPlan(String agentName, String environment) {
                 if ("parent-agent".equals(agentName)) {
-                    StepPlan s1 = new StepPlan(
-                        "call_sub", "FAST_CHEAP", null, List.of(), 0.0, null, "synthesize",
-                        null, null, null, null, "fraud-subagent", "Investigate account ACC_789", "case-file/ACC_789", null, "latest"
-                    );
+                    StepPlan s1 = StepPlan.builder("call_sub")
+                        .subagent("fraud-subagent")
+                        .subagentInput("Investigate account ACC_789")
+                        .sharedMemoryMount("case-file/ACC_789")
+                        .nextStepId("synthesize")
+                        .build();
                     StepPlan s2 = new StepPlan("synthesize", "FAST_CHEAP", "Summarize findings", List.of(), 0.0, null, "END");
                     return new AgentPlan("parent-agent", "1.0.0", "Main orchestrator", List.of(s1, s2), Map.of(), 10, 30, 3, List.of("fraud-subagent"));
                 } else if ("fraud-subagent".equals(agentName)) {
@@ -567,10 +561,11 @@ class AgentWorkflowTest {
         PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
             @Override
             public AgentPlan loadAgentPlan(String agentName, String environment) {
-                StepPlan s1 = new StepPlan(
-                    "recurse", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
-                    null, null, null, null, "child-agent", "Go deeper", null, null, "latest"
-                );
+                StepPlan s1 = StepPlan.builder("recurse")
+                    .subagent("child-agent")
+                    .subagentInput("Go deeper")
+                    .nextStepId("END")
+                    .build();
                 // Depth ceiling set to 1: only root agent allowed, child cannot invoke further subagents
                 return new AgentPlan(agentName, "1.0.0", "", List.of(s1), Map.of(), 10, 30, 1, List.of("child-agent"));
             }
@@ -602,10 +597,11 @@ class AgentWorkflowTest {
         PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
             @Override
             public AgentPlan loadAgentPlan(String agentName, String environment) {
-                StepPlan s1 = new StepPlan(
-                    "cycle_step", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
-                    null, null, null, null, "agent-a", "Delegate back to A", null, null, "latest"
-                );
+                StepPlan s1 = StepPlan.builder("cycle_step")
+                    .subagent("agent-a")
+                    .subagentInput("Delegate back to A")
+                    .nextStepId("END")
+                    .build();
                 return new AgentPlan(agentName, "1.0.0", "", List.of(s1), Map.of(), 10, 30, 5, List.of("agent-a"));
             }
 
@@ -636,10 +632,11 @@ class AgentWorkflowTest {
         PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
             @Override
             public AgentPlan loadAgentPlan(String agentName, String environment) {
-                StepPlan s1 = new StepPlan(
-                    "unauthorized_call", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
-                    null, null, null, null, "crypto-payment-agent", "Pay 10 BTC", null, null, "latest"
-                );
+                StepPlan s1 = StepPlan.builder("unauthorized_call")
+                    .subagent("crypto-payment-agent")
+                    .subagentInput("Pay 10 BTC")
+                    .nextStepId("END")
+                    .build();
                 // Only "summarizer" is allowed; crypto-payment-agent is forbidden!
                 return new AgentPlan(agentName, "1.0.0", "", List.of(s1), Map.of(), 10, 30, 3, List.of("summarizer"));
             }
@@ -672,10 +669,11 @@ class AgentWorkflowTest {
         PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
             @Override
             public AgentPlan loadAgentPlan(String agentName, String environment) {
-                StepPlan s1 = new StepPlan(
-                    "risky_step", "FAST_CHEAP", null, List.of(), 0.0, null, "END",
-                    "failing_payment_gateway", null, null, null, null, null, null, "fallback_step", "latest"
-                );
+                StepPlan s1 = StepPlan.builder("risky_step")
+                    .directTool("failing_payment_gateway")
+                    .onError("fallback_step")
+                    .nextStepId("END")
+                    .build();
                 StepPlan s2 = new StepPlan("fallback_step", "FAST_CHEAP", "Handle failure", List.of(), 0.0, null, "END");
                 return new AgentPlan(agentName, "1.0.0", "", List.of(s1, s2), Map.of(), 10);
             }

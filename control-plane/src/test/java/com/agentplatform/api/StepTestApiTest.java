@@ -58,26 +58,14 @@ class StepTestApiTest {
         );
 
         // Seed an agent with a direct tool step and a model step
-        AgentSpec spec = new AgentSpec(
-            "agentplatform.io/v1alpha1",
-            "AgentSpec",
-            new MetadataDef("order-bot", "1.0.0", null, "prod", "team", "Desc", List.of()),
-            "Prompt",
-            null,
-            null,
-            Map.of("FAST_CHEAP", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 1000, List.of(), null)),
-            List.of(
-                new StepDef("step_fetch_direct", null, null, List.of(), 60, null, null, null, "lookup_order", null),
+        AgentSpec spec = AgentSpec.builder(new MetadataDef("order-bot", "1.0.0", null, "prod", "team", "Desc", List.of()))
+            .instructions("Prompt")
+            .modelClasses(Map.of("FAST_CHEAP", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 1000, List.of(), null)))
+            .steps(List.of(
+                StepDef.directTool("step_fetch_direct", "lookup_order", 60),
                 new StepDef("step_model_reasoning", "FAST_CHEAP", "Evaluate the order carefully", List.of(), 60)
-            ),
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null
-        );
+            ))
+            .build();
         storage.saveSpec("default-tenant", spec);
     }
 

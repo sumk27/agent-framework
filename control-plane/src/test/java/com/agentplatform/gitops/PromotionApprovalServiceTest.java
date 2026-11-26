@@ -25,25 +25,10 @@ class PromotionApprovalServiceTest {
     }
 
     private AgentSpec createSpec(String name, String version, String ownerGroup) {
-        return new AgentSpec(
-                "agentplatform.io/v1alpha1",
-                "AgentSpec",
-                new MetadataDef(name, version, "1.0.0", "dev", "author", "desc", List.of()),
-                null,
-                null,
-                new RBACConfig(ownerGroup, List.of(ownerGroup), List.of(), true),
-                Map.of(),
-                List.of(),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                "tool_calling",
-                null
-        );
+        return AgentSpec.builder(new MetadataDef(name, version, "1.0.0", "dev", "author", "desc", List.of()))
+            .rbac(new RBACConfig(ownerGroup, List.of(ownerGroup), List.of(), true))
+            .executionMode("tool_calling")
+            .build();
     }
 
     @Test

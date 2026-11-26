@@ -24,6 +24,26 @@ modelClasses:
     modelName: gpt-4o-mini
     temperature: 0.0
 
+triggers:
+  - type: webhook
+    enabled: true
+    filter: "$.action == 'opened'"
+    idempotencyKey: "$.pull_request.id"
+    inputMapping:
+      prompt: "$.pull_request.diff_url"
+      prId: "$.pull_request.id"
+
+sinks:
+  - type: kafka
+    enabled: true
+    topic: code_review.completed
+    condition: "status == 'COMPLETED'"
+    key: "{{context.agentName}}"
+    payload:
+      runId: "{{context.runId}}"
+      status: "{{context.status}}"
+      summary: "{{context.finalOutput}}"
+
 steps:
   - id: static_analysis
     modelClass: QUICK_LINT

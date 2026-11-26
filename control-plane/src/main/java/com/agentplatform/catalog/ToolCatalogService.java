@@ -305,24 +305,10 @@ public class ToolCatalogService {
             resolvedLocal, resolvedMcps, resolvedHttp, rawSpec.tools().catalog()
         );
 
-        return new AgentSpec(
-            rawSpec.apiVersion(),
-            rawSpec.kind(),
-            rawSpec.metadata(),
-            rawSpec.instructions(),
-            rawSpec.inputSchema(),
-            rawSpec.rbac(),
-            resolvedModelClasses,
-            rawSpec.steps(),
-            rawSpec.caching(),
-            rawSpec.compaction(),
-            resolvedTools,
-            rawSpec.verification(),
-            rawSpec.telemetry(),
-            rawSpec.hooks(),
-            rawSpec.schedule(),
-            rawSpec.executionMode()
-        );
+        return rawSpec.toBuilder()
+            .modelClasses(resolvedModelClasses)
+            .tools(resolvedTools)
+            .build();
     }
 
     private void resolveToolIntoCollections(

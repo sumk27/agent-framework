@@ -26,6 +26,26 @@ modelClasses:
     modelName: gpt-4o
     temperature: 0.1
 
+triggers:
+  - type: sqs
+    enabled: true
+    queueUrl: "https://sqs.us-east-1.amazonaws.com/123456789012/k8s-alert-queue.fifo"
+    queueName: "k8s-alert-queue.fifo"
+    idempotencyKey: "$.alertId"
+    inputMapping:
+      prompt: "$.summary"
+      alertId: "$.alertId"
+
+sinks:
+  - type: sns
+    enabled: true
+    topicArn: "arn:aws:sns:us-east-1:123456789012:sre-incident-alerts"
+    condition: "status == 'COMPLETED'"
+    payload:
+      agent: "{{context.agentName}}"
+      status: "{{context.status}}"
+      diagnosis: "{{context.finalOutput}}"
+
 steps:
   - id: diagnose_cluster
     modelClass: DIAGNOSTIC_REASONER

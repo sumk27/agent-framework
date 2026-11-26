@@ -304,10 +304,8 @@ public class GitOpsSyncService {
         );
 
         // Update baseVersion to point to current production head
-        AgentSpec rebasedSpec = new AgentSpec(
-            currentDev.apiVersion(),
-            currentDev.kind(),
-            new com.agentplatform.spec.model.MetadataDef(
+        AgentSpec rebasedSpec = currentDev.toBuilder()
+            .metadata(new com.agentplatform.spec.model.MetadataDef(
                 currentDev.metadata().name(),
                 currentDev.metadata().version(),
                 currentProd.currentVersion(), // Rebased baseVersion!
@@ -315,21 +313,8 @@ public class GitOpsSyncService {
                 currentDev.metadata().author(),
                 currentDev.metadata().description(),
                 currentDev.metadata().tags()
-            ),
-            currentDev.instructions(),
-            currentDev.inputSchema(),
-            currentDev.rbac(),
-            currentDev.modelClasses(),
-            currentDev.steps(),
-            currentDev.caching(),
-            currentDev.compaction(),
-            currentDev.tools(),
-            currentDev.verification(),
-            currentDev.telemetry(),
-            currentDev.hooks(),
-            currentDev.schedule(),
-            currentDev.executionMode()
-        );
+            ))
+            .build();
 
         deployToDev(branchName, rebasedSpec);
         return rebasedSpec;

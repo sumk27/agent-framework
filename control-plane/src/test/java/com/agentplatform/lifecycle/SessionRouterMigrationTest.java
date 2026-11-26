@@ -26,23 +26,11 @@ class SessionRouterMigrationTest {
             List.of(),
             policy
         );
-        return new AgentSpec(
-            "agentplatform.io/v1alpha1",
-            "AgentSpec",
-            metadata,
-            "Prompt",
-            null,
-            null,
-            Map.of("FAST_CHEAP", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 1000, List.of(), null)),
-            List.of(new StepDef("step_1", "FAST_CHEAP", null, List.of(), 60)),
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null
-        );
+        return AgentSpec.builder(metadata)
+            .instructions("Prompt")
+            .modelClasses(Map.of("FAST_CHEAP", new ModelClassDef("openai", "gpt-4o-mini", 0.1, 1.0, 1000, List.of(), null)))
+            .steps(List.of(new StepDef("step_1", "FAST_CHEAP", null, List.of(), 60)))
+            .build();
     }
 
     @Test

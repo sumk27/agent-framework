@@ -282,18 +282,25 @@ public class Application {
                     var resp = runController.createAsyncRun(
                             agentName,
                             new com.agentplatform.api.RunLifecycleController.CreateRunRequest(
-                                    prompt, input, null, "prod", "event-ingress", null
-                            )
-                    );
+                                    prompt, input, null, "prod", "event-ingress", null));
                     var body = resp.getBody();
                     return new com.agentplatform.messaging.trigger.AgentRunLauncher.RunLaunchResult(
                             resp.getStatusCode().is2xxSuccessful(),
                             body != null ? body.runId() : null,
-                            null
-                    );
+                            null);
                 },
                 configStore,
                 new com.fasterxml.jackson.databind.ObjectMapper(), sqsClient);
+    }
+
+    @Bean
+    public com.agentplatform.skills.registry.SkillRegistry skillRegistry() {
+        return new com.agentplatform.skills.registry.SkillRegistry();
+    }
+
+    @Bean
+    public com.agentplatform.skills.compiler.SkillAgentCompiler skillAgentCompiler() {
+        return new com.agentplatform.skills.compiler.SkillAgentCompiler();
     }
 
     @Bean
@@ -370,8 +377,7 @@ public class Application {
                 System.getenv().getOrDefault("OLLAMA_BASE_URL", "http://host.docker.internal:11434/v1"),
                 System.getenv().getOrDefault("LITELLM_BASE_URL", "http://litellm:4000/v1"),
                 secretManager,
-                cacheGovernor
-        );
+                cacheGovernor);
     }
 
     @Bean
@@ -496,8 +502,8 @@ public class Application {
     public com.agentplatform.notification.NotificationRegistry notificationRegistry(
             ClusterConfigStore configStore,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
-        com.agentplatform.notification.NotificationRegistry registry =
-                new com.agentplatform.notification.NotificationRegistry(configStore, objectMapper);
+        com.agentplatform.notification.NotificationRegistry registry = new com.agentplatform.notification.NotificationRegistry(
+                configStore, objectMapper);
         if (registry.getChannel("default-tenant", "platform-default-webhook").isEmpty()) {
             registry.registerChannel(new com.agentplatform.notification.NotificationChannelDef(
                     "chan_platform_default",
@@ -510,8 +516,7 @@ public class Application {
                     java.util.List.of(),
                     java.util.Map.of(),
                     true,
-                    java.time.Instant.now()
-            ));
+                    java.time.Instant.now()));
         }
         return registry;
     }

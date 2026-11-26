@@ -22,25 +22,11 @@ class MemoryRBACServiceTest {
     }
 
     private AgentSpec createAgentSpec(String name, String ownerGroup, List<String> allowedGroups, List<MemoryClaimDef> claims) {
-        return new AgentSpec(
-            "agentplatform.io/v1alpha1",
-            "AgentSpec",
-            new MetadataDef(name, "1.0.0", null, "dev", "author", "desc", List.of()),
-            null,
-            null,
-            new RBACConfig(ownerGroup, allowedGroups, List.of("sre-team"), false),
-            Map.of(),
-            List.of(),
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            "tool_calling",
-            new MemoryConfig(true, null, ownerGroup, allowedGroups, "owner_only", claims, MemoryStorageConfig.defaultFast(), List.of())
-        );
+        return AgentSpec.builder(new MetadataDef(name, "1.0.0", null, "dev", "author", "desc", List.of()))
+            .rbac(new RBACConfig(ownerGroup, allowedGroups, List.of("sre-team"), false))
+            .executionMode("tool_calling")
+            .memory(new MemoryConfig(true, null, ownerGroup, allowedGroups, "owner_only", claims, MemoryStorageConfig.defaultFast(), List.of()))
+            .build();
     }
 
     @Test
