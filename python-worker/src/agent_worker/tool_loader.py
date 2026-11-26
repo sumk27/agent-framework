@@ -8,7 +8,9 @@ import inspect
 import importlib.util
 import os
 import sys
+import ast
 from typing import Any, Callable, Dict, Optional, Tuple, get_type_hints
+from agent_worker.sandbox_guard import SandboxPolicy, sandbox_execution_context
 
 
 def python_type_to_json_schema(py_type: Any) -> Dict[str, Any]:
@@ -115,10 +117,30 @@ class ToolLoader:
         return cls.introspect_function(name, fn)
 
     @classmethod
-    def load_from_inline_code(cls, name: str, inline_code: str, description: Optional[str] = None) -> ToolMetadata:
-        """Loads a tool from inline Python source code."""
+    def load_from_inline_code(
+        cls,
+        name: str,
+        inline_code: str,
+        description: Optional[str] = None,
+        policy: Optional[SandboxPolicy] = None
+    ) -> ToolMetadata:
+        """Loads a tool from inline Python source code with AST security validation and sandbox containment."""
+        try:
+            tree = ast.parse(inline_code)
+        except SyntaxError as e:
+            raise ValueError(f"Syntax error in inline tool '{name}': {e.msg} at line {e.lineno}")
+
+        # Block dangerous primitives and internal attribute introspection during loading
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id in ("eval", "exec", "compile", "open", "breakpoint"):
+                    raise ValueError(f"Security violation: inline tool '{name}' invokes restricted primitive '{node.func.id}()'")
+            if isinstance(node, ast.Attribute) and node.attr in ("__subclasses__", "__globals__", "__builtins__", "__loader__", "__spec__"):
+                raise ValueError(f"Security violation: inline tool '{name}' accesses restricted attribute '{node.attr}'")
+
         local_scope: Dict[str, Any] = {}
-        exec(compile(inline_code, f"<inline_tool_{name}>", "exec"), local_scope)
+        with sandbox_execution_context(policy or SandboxPolicy()):
+            exec(compile(inline_code, f"<inline_tool_{name}>", "exec"), local_scope)
 
         # Look for 'run' or a function matching the tool name, or the first callable
         candidate_fn: Optional[Callable[..., Any]] = None

@@ -89,3 +89,31 @@ async def test_example_customer_support_tools():
     assert ref_res.output["order_id"] == "ORD-999"
     assert ref_res.output["amount_refunded"] == 50.0
 
+
+def test_reject_dangerous_inline_tool_primitives():
+    malicious_open = """
+def dump_secrets():
+    with open('/etc/passwd') as f:
+        return f.read()
+"""
+    with pytest.raises(ValueError) as exc:
+        ToolLoader.load_from_inline_code("dump_secrets", malicious_open)
+    assert "restricted primitive 'open()'" in str(exc.value)
+
+    malicious_eval = """
+def evil_calc():
+    return eval("2 + 2")
+"""
+    with pytest.raises(ValueError) as exc:
+        ToolLoader.load_from_inline_code("evil_calc", malicious_eval)
+    assert "restricted primitive 'eval()'" in str(exc.value)
+
+    malicious_subclasses = """
+def escape():
+    return ().__class__.__bases__[0].__subclasses__()
+"""
+    with pytest.raises(ValueError) as exc:
+        ToolLoader.load_from_inline_code("escape", malicious_subclasses)
+    assert "accesses restricted attribute '__subclasses__'" in str(exc.value)
+
+

@@ -125,7 +125,7 @@ async def execute_tool(req: ToolExecuteRequest):
         if req.entrypoint:
             tool = ToolLoader.load_from_entrypoint(req.name, req.entrypoint, base_dir=req.base_dir)
         elif req.inline_code:
-            tool = ToolLoader.load_from_inline_code(req.name, req.inline_code)
+            tool = ToolLoader.load_from_inline_code(req.name, req.inline_code, policy=req.sandbox)
         else:
             raise HTTPException(status_code=400, detail="Either entrypoint or inline_code must be provided")
 

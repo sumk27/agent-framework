@@ -13,6 +13,8 @@ import socket
 import ipaddress
 import tempfile
 import contextlib
+import contextvars
+import threading
 from typing import Any, Dict, List, Optional, Set
 from pydantic import BaseModel, Field
 
@@ -101,42 +103,47 @@ class NetworkSandboxGuard:
     def __enter__(self):
         if self.policy == "OPEN":
             return self
-
-        self._orig_connect = socket.socket.connect
-        self._orig_connect_ex = socket.socket.connect_ex
-        self._orig_getaddrinfo = socket.getaddrinfo
-
-        guard = self
-
-        def patched_connect(sock_self, address):
-            target = address[0] if isinstance(address, tuple) and len(address) > 0 else str(address)
-            if not guard.is_target_allowed(target):
-                raise SandboxSecurityError(
-                    f"Sandbox Network Violation: Outbound connection to restricted target '{target}' "
-                    f"is blocked by sandbox network policy ('{guard.policy}'). Private networks and cloud metadata access are forbidden."
-                )
-            return guard._orig_connect(sock_self, address)
-
-        def patched_connect_ex(sock_self, address):
-            target = address[0] if isinstance(address, tuple) and len(address) > 0 else str(address)
-            if not guard.is_target_allowed(target):
-                raise SandboxSecurityError(
-                    f"Sandbox Network Violation: Outbound connection to restricted target '{target}' "
-                    f"is blocked by sandbox network policy ('{guard.policy}'). Private networks and cloud metadata access are forbidden."
-                )
-            return guard._orig_connect_ex(sock_self, address)
-
-        socket.socket.connect = patched_connect
-        socket.socket.connect_ex = patched_connect_ex
+        self._token = _active_network_guard.set(self)
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        if self._orig_connect is not None:
-            socket.socket.connect = self._orig_connect
-        if self._orig_connect_ex is not None:
-            socket.socket.connect_ex = self._orig_connect_ex
-        if self._orig_getaddrinfo is not None:
-            socket.getaddrinfo = self._orig_getaddrinfo
+        if hasattr(self, "_token"):
+            _active_network_guard.reset(self._token)
+
+
+_active_network_guard: contextvars.ContextVar[Optional[NetworkSandboxGuard]] = contextvars.ContextVar(
+    "_active_network_guard", default=None
+)
+_orig_socket_connect = socket.socket.connect
+_orig_socket_connect_ex = socket.socket.connect_ex
+
+
+def _guarded_connect(sock_self, address):
+    guard = _active_network_guard.get()
+    if guard is not None and guard.policy != "OPEN":
+        target = address[0] if isinstance(address, tuple) and len(address) > 0 else str(address)
+        if not guard.is_target_allowed(target):
+            raise SandboxSecurityError(
+                f"Sandbox Network Violation: Outbound connection to restricted target '{target}' "
+                f"is blocked by sandbox network policy ('{guard.policy}'). Private networks and cloud metadata access are forbidden."
+            )
+    return _orig_socket_connect(sock_self, address)
+
+
+def _guarded_connect_ex(sock_self, address):
+    guard = _active_network_guard.get()
+    if guard is not None and guard.policy != "OPEN":
+        target = address[0] if isinstance(address, tuple) and len(address) > 0 else str(address)
+        if not guard.is_target_allowed(target):
+            raise SandboxSecurityError(
+                f"Sandbox Network Violation: Outbound connection to restricted target '{target}' "
+                f"is blocked by sandbox network policy ('{guard.policy}'). Private networks and cloud metadata access are forbidden."
+            )
+    return _orig_socket_connect_ex(sock_self, address)
+
+
+socket.socket.connect = _guarded_connect
+socket.socket.connect_ex = _guarded_connect_ex
 
 
 class ResourceGovernor:
@@ -233,24 +240,26 @@ class EnvironmentSanitizer:
         return clean_env
 
 
+_env_lock = threading.Lock()
+
+
 @contextlib.contextmanager
 def sandbox_execution_context(policy: SandboxPolicy):
     """Composite context manager activating network guard, env sanitization, and filesystem jail."""
-    # 1. Environment Sanitization
-    old_environ = dict(os.environ)
-    if policy.strip_environment or policy.injected_secrets:
-        sanitized = EnvironmentSanitizer.sanitize(
-            base_env=old_environ,
-            injected_secrets=policy.injected_secrets,
-            strip_sensitive=policy.strip_environment
-        )
-        os.environ.clear()
-        os.environ.update(sanitized)
+    with _env_lock:
+        old_environ = dict(os.environ)
+        if policy.strip_environment or policy.injected_secrets:
+            sanitized = EnvironmentSanitizer.sanitize(
+                base_env=old_environ,
+                injected_secrets=policy.injected_secrets,
+                strip_sensitive=policy.strip_environment
+            )
+            os.environ.clear()
+            os.environ.update(sanitized)
 
-    # 2. Network Guard
-    with NetworkSandboxGuard(policy=policy.network_policy, allowed_hosts=policy.allowed_hosts):
         try:
-            yield
+            with NetworkSandboxGuard(policy=policy.network_policy, allowed_hosts=policy.allowed_hosts):
+                yield
         finally:
             if policy.strip_environment or policy.injected_secrets:
                 os.environ.clear()

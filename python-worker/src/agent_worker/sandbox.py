@@ -289,11 +289,10 @@ class ToolSandbox:
             else:
                 # Run synchronous function in default thread pool to avoid blocking the event loop
                 loop = asyncio.get_running_loop()
-                with sandbox_execution_context(active_policy):
-                    output = await asyncio.wait_for(
-                        loop.run_in_executor(None, _sync_exec),
-                        timeout=timeout_seconds
-                    )
+                output = await asyncio.wait_for(
+                    loop.run_in_executor(None, _sync_exec),
+                    timeout=timeout_seconds
+                )
 
             duration = int((time.perf_counter() - start_time) * 1000)
             return ToolExecutionResult(success=True, output=output, duration_ms=duration)

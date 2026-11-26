@@ -104,6 +104,33 @@ class CodeModeValidator:
                     "mcp_calls": []
                 }
 
+            # Check reflection via getattr(obj, "restricted_attr") or obfuscated string reconstruction
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
+                if len(node.args) >= 2:
+                    attr_arg = node.args[1]
+                    if isinstance(attr_arg, ast.Constant) and isinstance(attr_arg.value, str):
+                        if attr_arg.value in cls.RESTRICTED_ATTRIBUTES or any(d in attr_arg.value for d in ("__subclasses__", "__globals__", "__builtins__")):
+                            return {
+                                "valid": False,
+                                "stage": "SECURITY_VIOLATION",
+                                "error": f"Reflection on restricted attribute '{attr_arg.value}' via getattr() is prohibited.",
+                                "line": node.lineno,
+                                "offset": node.col_offset,
+                                "mcp_calls": []
+                            }
+                    elif isinstance(attr_arg, ast.BinOp):
+                        for subnode in ast.walk(attr_arg):
+                            if isinstance(subnode, ast.Constant) and isinstance(subnode.value, str):
+                                if any(s in subnode.value for s in ("subclasses", "globals", "builtins", "__class__")):
+                                    return {
+                                        "valid": False,
+                                        "stage": "SECURITY_VIOLATION",
+                                        "error": "Dynamic reflection attempting to reconstruct restricted attributes is prohibited.",
+                                        "line": node.lineno,
+                                        "offset": node.col_offset,
+                                        "mcp_calls": []
+                                    }
+
             # Track MCP calls for pre-flight inspection (e.g. mcp.<service>.<tool>)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 # pattern: mcp.service.tool(...)
