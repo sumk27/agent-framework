@@ -282,7 +282,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                 }
 
                 PythonWorkerActivity.ToolExecutionRequest toolRequest = new PythonWorkerActivity.ToolExecutionRequest(
-                    runId, toolName, toolArgs, userId, userToken, agentName
+                    runId, toolName, toolArgs, userId, userToken, agentName, plan.version()
                 );
                 PythonWorkerActivity.ToolExecutionResult toolResult = activity.executeTool(toolRequest);
                 if (!toolResult.success()) {
@@ -361,7 +361,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                 while (currentTurn < maxTurns) {
                     currentTurn++;
                     PythonWorkerActivity.StepExecutionRequest stepRequest = new PythonWorkerActivity.StepExecutionRequest(
-                        runId, agentName, currentStep.stepId(), currentStep.modelClass(), currentPrompt, userToken, currentStep.skill()
+                        runId, agentName, currentStep.stepId(), currentStep.modelClass(), currentPrompt, userToken, currentStep.skill(), plan.version()
                     );
 
                     PythonWorkerActivity.StepExecutionResult stepResult = activity.executeModelStep(stepRequest);
@@ -454,7 +454,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                         // Execute tool in Python Worker Activity
                         currentStatus = "EXECUTING_TOOL";
                         PythonWorkerActivity.ToolExecutionRequest toolRequest = new PythonWorkerActivity.ToolExecutionRequest(
-                            runId, toolName, toolArguments, userId, userToken, agentName
+                            runId, toolName, toolArguments, userId, userToken, agentName, plan.version()
                         );
 
                         PythonWorkerActivity.ToolExecutionResult toolResult = activity.executeTool(toolRequest);

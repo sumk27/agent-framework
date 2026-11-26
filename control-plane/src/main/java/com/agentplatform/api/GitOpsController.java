@@ -24,6 +24,7 @@ import com.agentplatform.lifecycle.PreDeploymentHealthValidationException;
 import com.agentplatform.lifecycle.PromotionConflictException;
 import com.agentplatform.repository.AgentRepository;
 import com.agentplatform.spec.model.AgentSpec;
+import com.agentplatform.spec.model.MetadataDef;
 import com.agentplatform.spec.model.LocalToolDef;
 import com.agentplatform.spec.model.ModelClassDef;
 import com.agentplatform.spec.parser.SpecParser;
@@ -520,7 +521,17 @@ public class GitOpsController {
         }
 
         devSpec.ifPresent(s -> {
-            agentRepo.saveSpec(tenantId, s);
+            var prodMeta = new MetadataDef(
+                    s.metadata().name(),
+                    s.metadata().version(),
+                    s.metadata().baseVersion(),
+                    "prod",
+                    s.metadata().author(),
+                    s.metadata().description(),
+                    s.metadata().tags(),
+                    s.metadata().migrationPolicy()
+            );
+            agentRepo.saveSpec(tenantId, s.toBuilder().metadata(prodMeta).build());
         });
 
         AgentSnapshotRecord snapshot = new AgentSnapshotRecord(
@@ -928,12 +939,48 @@ public class GitOpsController {
             @PathVariable("name") String agentName,
             @RequestParam("targetVersion") String targetVersion) {
         try {
+            var existingSpec = agentRepo.getSpec("default-tenant", agentName, targetVersion);
+            List<AgentSpec> knownVersions = agentRepo.listVersions("default-tenant", agentName);
+            if (!knownVersions.isEmpty()) {
+                boolean existsInRepo = knownVersions.stream().anyMatch(s -> targetVersion.equals(s.metadata().version()));
+                if (!existsInRepo) {
+                    boolean foundInDev = gitopsService.listDevBranches(agentName).stream()
+                            .anyMatch(b -> gitopsService.getDevBranch(agentName, b)
+                                    .map(s -> targetVersion.equals(s.metadata().version()))
+                                    .orElse(false));
+                    if (!foundInDev) {
+                        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                                "error", "VERSION_NOT_FOUND",
+                                "message", "Target version '" + targetVersion + "' does not exist for agent '" + agentName + "'"));
+                    }
+                }
+            }
+
             GitOpsSyncService.ProdHead rolledBackHead = gitopsService.rollbackProd(agentName, targetVersion);
             if (sessionRouter != null) {
                 sessionRouter.removeCanary(agentName);
             }
             var release = gitPromotionAuditService.recordPromotion(
                     agentName, targetVersion, "rollback", "main", rolledBackHead.commitSha());
+
+            if (notificationService != null && existingSpec.isPresent()) {
+                NotificationEvent evt = new NotificationEvent(
+                        "evt_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
+                        "default-tenant",
+                        "AGENT_ROLLBACK",
+                        agentName,
+                        "main",
+                        targetVersion,
+                        "⚠️ Production Rollback: " + agentName + " (v" + targetVersion + ")",
+                        "Production head rolled back to version '" + targetVersion + "' (SHA: " + rolledBackHead.commitSha() + ")",
+                        "operator",
+                        null,
+                        null,
+                        Map.of("commitSha", rolledBackHead.commitSha()),
+                        Instant.now()
+                );
+                notificationService.notifyEvent("default-tenant", existingSpec.get(), evt);
+            }
 
             return ResponseEntity.ok(Map.of(
                     "status", "ROLLED_BACK",

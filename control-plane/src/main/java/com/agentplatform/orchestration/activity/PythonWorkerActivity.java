@@ -174,7 +174,8 @@ public interface PythonWorkerActivity {
         String modelClass,
         String fullPrompt,
         String userToken,
-        @Nullable String skill
+        @Nullable String skill,
+        @Nullable String version
     ) {
         public StepExecutionRequest(
             String runId,
@@ -184,7 +185,19 @@ public interface PythonWorkerActivity {
             String fullPrompt,
             String userToken
         ) {
-            this(runId, agentName, stepId, modelClass, fullPrompt, userToken, null);
+            this(runId, agentName, stepId, modelClass, fullPrompt, userToken, null, null);
+        }
+
+        public StepExecutionRequest(
+            String runId,
+            String agentName,
+            String stepId,
+            String modelClass,
+            String fullPrompt,
+            String userToken,
+            @Nullable String skill
+        ) {
+            this(runId, agentName, stepId, modelClass, fullPrompt, userToken, skill, null);
         }
     }
 
@@ -203,7 +216,8 @@ public interface PythonWorkerActivity {
         Map<String, Object> arguments,
         String userId,
         String userToken,
-        @Nullable String agentName
+        @Nullable String agentName,
+        @Nullable String version
     ) {
         public ToolExecutionRequest(
             String runId,
@@ -212,7 +226,18 @@ public interface PythonWorkerActivity {
             String userId,
             String userToken
         ) {
-            this(runId, toolName, arguments, userId, userToken, null);
+            this(runId, toolName, arguments, userId, userToken, null, null);
+        }
+
+        public ToolExecutionRequest(
+            String runId,
+            String toolName,
+            Map<String, Object> arguments,
+            String userId,
+            String userToken,
+            @Nullable String agentName
+        ) {
+            this(runId, toolName, arguments, userId, userToken, agentName, null);
         }
     }
 

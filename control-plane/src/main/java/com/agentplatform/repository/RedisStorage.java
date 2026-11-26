@@ -138,7 +138,9 @@ public class RedisStorage implements PlatformStorage {
         try {
             String yaml = SpecParser.toYaml(spec);
             syncCommands.set(specKey(tenantId, spec.metadata().name(), spec.metadata().version()), yaml);
-            syncCommands.rpush(specVersionsKey(tenantId, spec.metadata().name()), spec.metadata().version());
+            String vKey = specVersionsKey(tenantId, spec.metadata().name());
+            syncCommands.lrem(vKey, 0, spec.metadata().version());
+            syncCommands.rpush(vKey, spec.metadata().version());
             syncCommands.sadd(specAgentsKey(tenantId), spec.metadata().name());
         } catch (Exception e) {
             log.warn("RedisStorage saveSpec failed for {}: {}", spec.metadata().name(), e.getMessage());

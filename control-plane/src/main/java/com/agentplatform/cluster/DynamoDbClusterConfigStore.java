@@ -65,6 +65,9 @@ public class DynamoDbClusterConfigStore implements ClusterConfigStore {
             String domain = key.substring(0, key.indexOf('.')).toUpperCase();
             return "CONFIG#" + domain;
         }
+        if (!key.isBlank() && !key.contains("/")) {
+            return "CONFIG#" + key.toUpperCase();
+        }
         return "CONFIG#CLUSTER";
     }
 

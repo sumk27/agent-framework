@@ -90,13 +90,6 @@ public class ContinuousEventIngressDaemon implements SmartLifecycle {
             if (daemonThread != null) {
                 daemonThread.interrupt();
             }
-            if (kafkaConsumer != null) {
-                try {
-                    kafkaConsumer.close(Duration.ofSeconds(2));
-                } catch (Exception e) {
-                    log.debug("Error closing Kafka consumer: {}", e.getMessage());
-                }
-            }
             log.info("ContinuousEventIngressDaemon stopped cleanly.");
         }
     }
@@ -112,25 +105,38 @@ public class ContinuousEventIngressDaemon implements SmartLifecycle {
     }
 
     private void runPollLoop() {
-        while (running.get()) {
-            try {
-                if (sqsClient != null && !monitoredSqsQueues.isEmpty()) {
-                    pollSqsQueues();
-                }
-                if (kafkaConsumer != null && !monitoredKafkaTopics.isEmpty()) {
-                    pollKafkaTopics();
-                }
-                Thread.sleep(1000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            } catch (Exception e) {
-                log.debug("Event poll iteration paused: {}", e.getMessage());
+        try {
+            while (running.get()) {
                 try {
-                    Thread.sleep(2000);
-                } catch (InterruptedException ie) {
+                    if (sqsClient != null && !monitoredSqsQueues.isEmpty()) {
+                        pollSqsQueues();
+                    }
+                    if (kafkaConsumer != null && !monitoredKafkaTopics.isEmpty()) {
+                        pollKafkaTopics();
+                    }
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
+                } catch (WakeupException e) {
+                    break;
+                } catch (Exception e) {
+                    log.debug("Event poll iteration paused: {}", e.getMessage());
+                    try {
+                        Thread.sleep(2000);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        } finally {
+            if (kafkaConsumer != null) {
+                try {
+                    kafkaConsumer.close(Duration.ofSeconds(2));
+                    log.debug("Kafka consumer closed cleanly in polling thread.");
+                } catch (Exception e) {
+                    log.debug("Error closing Kafka consumer: {}", e.getMessage());
                 }
             }
         }
@@ -148,7 +154,7 @@ public class ContinuousEventIngressDaemon implements SmartLifecycle {
                 }
             }
         } catch (WakeupException e) {
-            // Expected during stop/shutdown
+            throw e; // Handled by outer runPollLoop
         } catch (Exception e) {
             log.debug("Kafka poll check failed: {}", e.getMessage());
         }

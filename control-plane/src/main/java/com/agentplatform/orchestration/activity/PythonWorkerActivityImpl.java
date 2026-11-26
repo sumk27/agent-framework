@@ -32,6 +32,8 @@ import java.util.concurrent.CompletableFuture;
  */
 public class PythonWorkerActivityImpl implements PythonWorkerActivity {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PythonWorkerActivityImpl.class);
+
     private final RemoteWorkerClient workerClient;
     private final String workerUrl;
     private final @Nullable LLMProviderService llmService;
@@ -114,13 +116,20 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
             try {
                 AgentSpec spec = null;
                 if (agentRepo != null) {
-                    var specOpt = agentRepo.getSpec("default-tenant", request.agentName(), "1.0.0");
-                    if (specOpt.isPresent()) {
-                        spec = specOpt.get();
-                    } else {
-                        spec = agentRepo.listAllSpecs("default-tenant").stream()
-                            .filter(s -> s.metadata().name().equalsIgnoreCase(request.agentName()))
-                            .findFirst()
+                    if (request.version() != null && !request.version().isBlank()) {
+                        spec = agentRepo.getSpec("default-tenant", request.agentName(), request.version()).orElse(null);
+                    }
+                    if (spec == null) {
+                        List<AgentSpec> versions = agentRepo.listVersions("default-tenant", request.agentName());
+                        if (!versions.isEmpty()) {
+                            spec = versions.getLast();
+                        }
+                    }
+                    if (spec == null) {
+                        spec = agentRepo.getSpec("default-tenant", request.agentName(), "1.0.0")
+                            .or(() -> agentRepo.listAllSpecs("default-tenant").stream()
+                                .filter(s -> s.metadata().name().equalsIgnoreCase(request.agentName()))
+                                .findFirst())
                             .orElse(null);
                     }
                 }
@@ -212,8 +221,8 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
                     List.of(),
                     modelDef,
                     systemInstructions.isBlank() ? null : systemInstructions,
-                    modelDef.temperature(),
-                    modelDef.maxTokens(),
+                    modelDef.temperature() != null ? modelDef.temperature() : 0.7,
+                    modelDef.maxTokens() != null ? modelDef.maxTokens() : 4096,
                     tools
                 );
                 LLMResponse response = llmService.generate(llmReq);
@@ -243,6 +252,7 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
                     response.totalTokens()
                 );
             } catch (Exception e) {
+                log.warn("executeModelStep failed for runId {}: {}", request.runId(), e.getMessage());
                 return new StepExecutionResult(
                     false,
                     "",
@@ -298,11 +308,22 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
             AgentSpec spec = null;
             if (request.agentName() != null && !request.agentName().isBlank()) {
                 String aName = request.agentName();
-                spec = agentRepo.getSpec("default-tenant", aName, "1.0.0")
-                    .or(() -> agentRepo.listAllSpecs("default-tenant").stream()
-                        .filter(s -> s.metadata().name().equalsIgnoreCase(aName))
-                        .findFirst())
-                    .orElse(null);
+                if (request.version() != null && !request.version().isBlank()) {
+                    spec = agentRepo.getSpec("default-tenant", aName, request.version()).orElse(null);
+                }
+                if (spec == null) {
+                    List<AgentSpec> versions = agentRepo.listVersions("default-tenant", aName);
+                    if (!versions.isEmpty()) {
+                        spec = versions.getLast();
+                    }
+                }
+                if (spec == null) {
+                    spec = agentRepo.getSpec("default-tenant", aName, "1.0.0")
+                        .or(() -> agentRepo.listAllSpecs("default-tenant").stream()
+                            .filter(s -> s.metadata().name().equalsIgnoreCase(aName))
+                            .findFirst())
+                        .orElse(null);
+                }
             }
             if (spec != null) {
                 for (LocalToolDef lt : spec.tools().local()) {
@@ -336,13 +357,15 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
     public AgentPlan loadAgentPlan(String agentName, String environment) {
         AgentSpec spec = null;
         if (agentRepo != null) {
-            var specOpt = agentRepo.getSpec("default-tenant", agentName, "1.0.0");
-            if (specOpt.isPresent()) {
-                spec = specOpt.get();
-            } else {
-                spec = agentRepo.listAllSpecs("default-tenant").stream()
-                    .filter(s -> s.metadata().name().equalsIgnoreCase(agentName))
-                    .findFirst()
+            List<AgentSpec> versions = agentRepo.listVersions("default-tenant", agentName);
+            if (!versions.isEmpty()) {
+                spec = versions.getLast();
+            }
+            if (spec == null) {
+                spec = agentRepo.getSpec("default-tenant", agentName, "1.0.0")
+                    .or(() -> agentRepo.listAllSpecs("default-tenant").stream()
+                        .filter(s -> s.metadata().name().equalsIgnoreCase(agentName))
+                        .findFirst())
                     .orElse(null);
             }
         }
