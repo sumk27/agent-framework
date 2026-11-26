@@ -79,6 +79,9 @@ agentplatform:
       client-secret: ${GOOGLE_CLIENT_SECRET:}
       redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:5173/auth/callback/google}
       allowed-domains: ${GOOGLE_ALLOWED_DOMAINS:company.com}
+  skills:
+    path: ${SKILLS_PATH:./skills}
+    auto-scan: ${SKILLS_AUTO_SCAN:true}
   prompt-cache:
     enabled: true
     default-rule:

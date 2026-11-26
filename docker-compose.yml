@@ -213,11 +213,13 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5173/auth/callback/google}
       GOOGLE_ALLOWED_DOMAINS: ${GOOGLE_ALLOWED_DOMAINS:-company.com}
+      SKILLS_PATH: /app/skills
     ports:
       - "8081:8080"
     volumes:
       - ./agents:/app/agents:ro
       - ./catalog:/app/catalog:ro
+      - ./skills:/app/skills:ro
     depends_on:
       dynamodb-local:
         condition: service_healthy
@@ -266,11 +268,13 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5173/auth/callback/google}
       GOOGLE_ALLOWED_DOMAINS: ${GOOGLE_ALLOWED_DOMAINS:-company.com}
+      SKILLS_PATH: /app/skills
     ports:
       - "8082:8080"
     volumes:
       - ./agents:/app/agents:ro
       - ./catalog:/app/catalog:ro
+      - ./skills:/app/skills:ro
     depends_on:
       dynamodb-local:
         condition: service_healthy

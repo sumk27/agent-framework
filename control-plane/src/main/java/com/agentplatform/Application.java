@@ -294,8 +294,24 @@ public class Application {
     }
 
     @Bean
-    public com.agentplatform.skills.registry.SkillRegistry skillRegistry() {
-        return new com.agentplatform.skills.registry.SkillRegistry();
+    public com.agentplatform.skills.registry.SkillRegistry skillRegistry(
+            @Value("${agentplatform.skills.path:./skills}") String skillsPath,
+            @Value("${agentplatform.skills.auto-scan:true}") boolean autoScan) {
+        var registry = new com.agentplatform.skills.registry.SkillRegistry();
+        if (autoScan) {
+            try {
+                java.nio.file.Path path = java.nio.file.Path.of(skillsPath);
+                if (java.nio.file.Files.exists(path)) {
+                    int loaded = registry.loadFromDirectory(path);
+                    log.info("Auto-discovered and registered {} skills from path: {}", loaded, skillsPath);
+                } else {
+                    log.info("Skills directory not found at ({}) - running with standard built-in skills", skillsPath);
+                }
+            } catch (Exception e) {
+                log.warn("Failed to auto-scan skills directory at {}: {}", skillsPath, e.getMessage());
+            }
+        }
+        return registry;
     }
 
     @Bean

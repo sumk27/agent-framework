@@ -23,8 +23,14 @@ public record PlatformProperties(
     @DefaultValue Rag rag,
     @DefaultValue Git git,
     @DefaultValue Analytics analytics,
-    @DefaultValue Auth auth
+    @DefaultValue Auth auth,
+    @DefaultValue Skills skills
 ) {
+    public record Skills(
+        @DefaultValue("./skills") String path,
+        @DefaultValue("true") boolean autoScan
+    ) {}
+
     public record Cluster(
         @DefaultValue("control-node-local") String nodeId,
         @DefaultValue("dev") String environment,
