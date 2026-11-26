@@ -19,6 +19,8 @@ import com.agentplatform.repository.RunRepository;
 import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.spec.model.HooksConfig;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -42,6 +44,8 @@ import java.util.concurrent.CompletableFuture;
 @RestController
 @RequestMapping("/v1")
 public class RunLifecycleController {
+
+    private static final Logger log = LoggerFactory.getLogger(RunLifecycleController.class);
 
     private final AgentRepository agentRepo;
     private final RunRepository runRepo;
@@ -308,6 +312,7 @@ public class RunLifecycleController {
                 || promptLower.contains("destroy")
                 || promptLower.contains("approve");
 
+        boolean temporalStarted = false;
         if (temporalProvider.isConnected()) {
             try {
                 io.temporal.client.WorkflowOptions options = io.temporal.client.WorkflowOptions.newBuilder()
@@ -320,66 +325,95 @@ public class RunLifecycleController {
                         runId, agentName, effectivePrompt, env,
                         request.userId() != null ? request.userId() : "anonymous",
                         AgentWorkflow.ExecutionContext.rootWithToken(request.userToken() != null ? request.userToken() : ""));
+                temporalStarted = true;
             } catch (Exception e) {
-                // fallback to local async execution
+                log.warn("Failed to dispatch workflow to Temporal for run {}: {}", runId, e.getMessage());
             }
         }
 
-        CompletableFuture.runAsync(() -> {
-            try {
-                Thread.sleep(60);
-                if (deniedReason != null) {
-                    runRepo.updateRunOutcome(runId, "FAILED", null, 0, 10, 0.0);
+        if (temporalStarted) {
+            // Asynchronously await real Temporal workflow completion without blocking controller thread
+            Thread.ofVirtual().name("temporal-run-observer-" + runId).start(() -> {
+                try {
+                    io.temporal.client.WorkflowStub stub = io.temporal.client.WorkflowStub.fromTyped(
+                        temporalProvider.client().newWorkflowStub(AgentWorkflow.class, "agent-run-" + runId)
+                    );
+                    AgentWorkflow.WorkflowExecutionResult res = stub.getResult(AgentWorkflow.WorkflowExecutionResult.class);
+                    String outcomeStatus = res.status() != null ? res.status() : "COMPLETED";
+                    String output = res.finalOutput() != null ? res.finalOutput() : "";
+                    int tokens = res.totalTokens();
+                    double cost = tokens * 0.000015;
+                    runRepo.updateRunOutcome(runId, outcomeStatus, output, tokens, 100, cost);
                     checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
-                            runId, 2, "hook_denied", "{\"state\":\"DENIED_BY_HOOK\",\"reason\":\"" + deniedReason + "\"}",
-                            "[]", Instant.now()));
+                            runId, 3, "temporal_completion", "{\"status\":\"" + outcomeStatus + "\"}", "[]", Instant.now()));
                     eventPublisher.publishRunResult(new ExecutionEventRecord(
                             UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
-                            "FAILED", effectivePrompt, "", 0, 10, 0.0, deniedReason, Instant.now(),
-                            Map.of("reason", deniedReason)));
-                    dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "FAILED", null, deniedReason, 0, 10, Map.of());
-                } else if (isApprovalRequired) {
-                    runRepo.updateRunStatus(runId, "WAITING_APPROVAL");
-                    checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
-                            runId, 2, "approval_gate", "{\"state\":\"WAITING_HUMAN_APPROVAL\"}", "[]", Instant.now()));
-                } else {
-                    checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
-                            runId, 2, "execution_step", "{\"state\":\"PROCESSING\"}", "[]", Instant.now()));
-                    Thread.sleep(80);
-                    StopOutcome stopOutcome = hookEngine.evaluateStop(hooks, "COMPLETED", true);
-                    switch (stopOutcome) {
-                        case StopOutcome.Blocked(var reason) -> {
-                            runRepo.updateRunOutcome(runId, "FAILED", null, 0, 50, 0.0);
-                            checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
-                                    runId, 3, "stop_blocked",
-                                    "{\"state\":\"STOP_HOOK_BLOCKED\",\"reason\":\"" + reason + "\"}", "[]",
-                                    Instant.now()));
-                            eventPublisher.publishRunResult(new ExecutionEventRecord(
-                                    UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
-                                    "FAILED", effectivePrompt, "", 0, 50, 0.0, reason, Instant.now(),
-                                    Map.of("blockedBy", "STOP_HOOK")));
-                            dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "FAILED", null, reason, 0, 50, Map.of());
-                            return;
-                        }
-                        case StopOutcome.Allowed() -> {}
-                    }
-
-                    String output = "Agent [" + agentName + "@v" + pinnedVersion + "] completed task: "
-                            + effectivePrompt;
-                    runRepo.updateRunOutcome(runId, "COMPLETED", output, 120, 250, 0.002);
-                    checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
-                            runId, 3, "completion", "{\"state\":\"COMPLETED\"}", "[]", Instant.now()));
-                    eventPublisher.publishRunResult(new ExecutionEventRecord(
-                            UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
-                            "COMPLETED", effectivePrompt, output, 120, 250, 0.002, null, Instant.now(),
+                            outcomeStatus, effectivePrompt, output, tokens, 100, cost, res.failureReason(), Instant.now(),
                             Map.of("sessionId", sessionId)));
-                    dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "COMPLETED", output, null, 120, 250, Map.of());
+                    dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, outcomeStatus, output, res.failureReason(), tokens, 100, Map.of());
+                } catch (Exception e) {
+                    log.warn("Temporal workflow observation failed for run {}: {}", runId, e.getMessage());
+                    runRepo.updateRunStatus(runId, "FAILED");
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                runRepo.updateRunStatus(runId, "FAILED");
-            }
-        });
+            });
+        } else {
+            // Local resilient async fallback when Temporal is not connected (e.g. offline dev / unit tests)
+            CompletableFuture.runAsync(() -> {
+                try {
+                    Thread.sleep(60);
+                    if (deniedReason != null) {
+                        runRepo.updateRunOutcome(runId, "FAILED", null, 0, 10, 0.0);
+                        checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                                runId, 2, "hook_denied", "{\"state\":\"DENIED_BY_HOOK\",\"reason\":\"" + deniedReason + "\"}",
+                                "[]", Instant.now()));
+                        eventPublisher.publishRunResult(new ExecutionEventRecord(
+                                UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
+                                "FAILED", effectivePrompt, "", 0, 10, 0.0, deniedReason, Instant.now(),
+                                Map.of("reason", deniedReason)));
+                        dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "FAILED", null, deniedReason, 0, 10, Map.of());
+                    } else if (isApprovalRequired) {
+                        runRepo.updateRunStatus(runId, "WAITING_APPROVAL");
+                        checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                                runId, 2, "approval_gate", "{\"state\":\"WAITING_HUMAN_APPROVAL\"}", "[]", Instant.now()));
+                    } else {
+                        checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                                runId, 2, "execution_step", "{\"state\":\"PROCESSING\"}", "[]", Instant.now()));
+                        Thread.sleep(80);
+                        StopOutcome stopOutcome = hookEngine.evaluateStop(hooks, "COMPLETED", true);
+                        switch (stopOutcome) {
+                            case StopOutcome.Blocked(var reason) -> {
+                                runRepo.updateRunOutcome(runId, "FAILED", null, 0, 50, 0.0);
+                                checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                                        runId, 3, "stop_blocked",
+                                        "{\"state\":\"STOP_HOOK_BLOCKED\",\"reason\":\"" + reason + "\"}", "[]",
+                                        Instant.now()));
+                                eventPublisher.publishRunResult(new ExecutionEventRecord(
+                                        UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
+                                        "FAILED", effectivePrompt, "", 0, 50, 0.0, reason, Instant.now(),
+                                        Map.of("blockedBy", "STOP_HOOK")));
+                                dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "FAILED", null, reason, 0, 50, Map.of());
+                                return;
+                            }
+                            case StopOutcome.Allowed() -> {}
+                        }
+
+                        String output = "Agent [" + agentName + "@v" + pinnedVersion + "] completed task: "
+                                + effectivePrompt;
+                        runRepo.updateRunOutcome(runId, "COMPLETED", output, 120, 250, 0.002);
+                        checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                                runId, 3, "completion", "{\"state\":\"COMPLETED\"}", "[]", Instant.now()));
+                        eventPublisher.publishRunResult(new ExecutionEventRecord(
+                                UUID.randomUUID().toString(), runId, tenantId, agentName, pinnedVersion, env,
+                                "COMPLETED", effectivePrompt, output, 120, 250, 0.002, null, Instant.now(),
+                                Map.of("sessionId", sessionId)));
+                        dispatchSinksIfConfigured(agentName, pinnedVersion, runId, tenantId, env, "COMPLETED", output, null, 120, 250, Map.of());
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    runRepo.updateRunStatus(runId, "FAILED");
+                }
+            });
+        }
 
         CreateRunResponse response = new CreateRunResponse(
                 runId,
@@ -597,6 +631,7 @@ public class RunLifecycleController {
             "[]", Instant.now()
         ));
 
+        boolean temporalStarted = false;
         if (temporalProvider.isConnected()) {
             try {
                 io.temporal.client.WorkflowOptions options = io.temporal.client.WorkflowOptions.newBuilder()
@@ -614,32 +649,63 @@ public class RunLifecycleController {
                             userToken
                         )
                 );
+                temporalStarted = true;
             } catch (Exception e) {
-                // fallback
+                log.warn("Failed to dispatch forked workflow to Temporal for run {}: {}", forkedRunId, e.getMessage());
             }
         }
 
         final String finalStartStepId = startStepId;
         final String finalForkMode = forkMode;
-        CompletableFuture.runAsync(() -> {
-            try {
-                Thread.sleep(80);
-                String output = "Forked Run [" + forkedRunId + "] of agent [" + agentName + "] resumed from '" + finalStartStepId + "' (" + finalForkMode + ") completed.";
-                runRepo.updateRunOutcome(forkedRunId, "COMPLETED", output, 60, 150, 0.001);
-                checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
-                        forkedRunId, 2, "fork_completion", "{\"state\":\"COMPLETED\",\"forkedFrom\":\"" + parentRunId + "\"}", "[]", Instant.now()));
-                eventPublisher.publishRunResult(new ExecutionEventRecord(
-                        UUID.randomUUID().toString(), forkedRunId, parent.tenantId(), agentName, parent.agentVersion(), env,
-                        "COMPLETED", prompt, output, 60, 150, 0.001, null, Instant.now(),
-                        Map.of("parentRunId", parentRunId, "forkMode", finalForkMode)));
-                dispatchSinksIfConfigured(
-                        agentName, parent.agentVersion(), forkedRunId, parent.tenantId(), env,
-                        "COMPLETED", output, null, 60, 150,
-                        Map.of("parentRunId", parentRunId, "forkMode", finalForkMode)
-                );
-            } catch (Exception ignored) {
-            }
-        });
+        if (temporalStarted) {
+            Thread.ofVirtual().name("temporal-fork-observer-" + forkedRunId).start(() -> {
+                try {
+                    io.temporal.client.WorkflowStub stub = io.temporal.client.WorkflowStub.fromTyped(
+                        temporalProvider.client().newWorkflowStub(AgentWorkflow.class, "agent-run-" + forkedRunId)
+                    );
+                    AgentWorkflow.WorkflowExecutionResult res = stub.getResult(AgentWorkflow.WorkflowExecutionResult.class);
+                    String outcomeStatus = res.status() != null ? res.status() : "COMPLETED";
+                    String output = res.finalOutput() != null ? res.finalOutput() : "";
+                    int tokens = res.totalTokens();
+                    double cost = tokens * 0.000015;
+                    runRepo.updateRunOutcome(forkedRunId, outcomeStatus, output, tokens, 100, cost);
+                    checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                            forkedRunId, 2, "fork_completion", "{\"status\":\"" + outcomeStatus + "\",\"forkedFrom\":\"" + parentRunId + "\"}", "[]", Instant.now()));
+                    eventPublisher.publishRunResult(new ExecutionEventRecord(
+                            UUID.randomUUID().toString(), forkedRunId, parent.tenantId(), agentName, parent.agentVersion(), env,
+                            outcomeStatus, prompt, output, tokens, 100, cost, res.failureReason(), Instant.now(),
+                            Map.of("parentRunId", parentRunId, "forkMode", finalForkMode)));
+                    dispatchSinksIfConfigured(
+                            agentName, parent.agentVersion(), forkedRunId, parent.tenantId(), env,
+                            outcomeStatus, output, res.failureReason(), tokens, 100,
+                            Map.of("parentRunId", parentRunId, "forkMode", finalForkMode)
+                    );
+                } catch (Exception e) {
+                    log.warn("Temporal forked workflow observation failed for run {}: {}", forkedRunId, e.getMessage());
+                    runRepo.updateRunStatus(forkedRunId, "FAILED");
+                }
+            });
+        } else {
+            CompletableFuture.runAsync(() -> {
+                try {
+                    Thread.sleep(80);
+                    String output = "Forked Run [" + forkedRunId + "] of agent [" + agentName + "] resumed from '" + finalStartStepId + "' (" + finalForkMode + ") completed.";
+                    runRepo.updateRunOutcome(forkedRunId, "COMPLETED", output, 60, 150, 0.001);
+                    checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                            forkedRunId, 2, "fork_completion", "{\"state\":\"COMPLETED\",\"forkedFrom\":\"" + parentRunId + "\"}", "[]", Instant.now()));
+                    eventPublisher.publishRunResult(new ExecutionEventRecord(
+                            UUID.randomUUID().toString(), forkedRunId, parent.tenantId(), agentName, parent.agentVersion(), env,
+                            "COMPLETED", prompt, output, 60, 150, 0.001, null, Instant.now(),
+                            Map.of("parentRunId", parentRunId, "forkMode", finalForkMode)));
+                    dispatchSinksIfConfigured(
+                            agentName, parent.agentVersion(), forkedRunId, parent.tenantId(), env,
+                            "COMPLETED", output, null, 60, 150,
+                            Map.of("parentRunId", parentRunId, "forkMode", finalForkMode)
+                    );
+                } catch (Exception ignored) {
+                }
+            });
+        }
 
         ForkRunResponse resp = new ForkRunResponse(
             forkedRunId,
@@ -773,7 +839,7 @@ public class RunLifecycleController {
         if (step.directTool() != null && !step.directTool().isBlank()) {
             Map<String, Object> args = request.mockInputs() != null ? request.mockInputs() : Map.of();
             var toolReq = new com.agentplatform.orchestration.activity.PythonWorkerActivity.ToolExecutionRequest(
-                    testRunId, step.directTool(), args, "tester", request.userToken() != null ? request.userToken() : "");
+                    testRunId, step.directTool(), args, "tester", request.userToken() != null ? request.userToken() : "", agentName);
             var toolRes = workerActivity.executeTool(toolReq);
             long latency = System.currentTimeMillis() - start;
             return ResponseEntity.ok(new StepTestResponse(

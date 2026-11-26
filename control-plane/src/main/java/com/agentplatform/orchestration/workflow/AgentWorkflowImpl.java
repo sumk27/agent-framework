@@ -261,7 +261,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                     }
                     case PreToolOutcome.RequiresApproval(var reason) -> {
                         currentStatus = "WAITING_APPROVAL";
-                        this.pendingApproval = new PendingApprovalInfo(runId, toolName, toolArgs, null, System.currentTimeMillis());
+                        this.pendingApproval = new PendingApprovalInfo(runId, toolName, toolArgs, null, now());
                         boolean signalReceived = awaitApproval(Duration.ofHours(24));
                         if (!signalReceived || !Boolean.TRUE.equals(isApproved)) {
                             this.pendingApproval = null;
@@ -282,7 +282,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                 }
 
                 PythonWorkerActivity.ToolExecutionRequest toolRequest = new PythonWorkerActivity.ToolExecutionRequest(
-                    runId, toolName, toolArgs, userId, userToken
+                    runId, toolName, toolArgs, userId, userToken, agentName
                 );
                 PythonWorkerActivity.ToolExecutionResult toolResult = activity.executeTool(toolRequest);
                 if (!toolResult.success()) {
@@ -361,7 +361,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                 while (currentTurn < maxTurns) {
                     currentTurn++;
                     PythonWorkerActivity.StepExecutionRequest stepRequest = new PythonWorkerActivity.StepExecutionRequest(
-                        runId, agentName, currentStep.stepId(), currentStep.modelClass(), currentPrompt, userToken
+                        runId, agentName, currentStep.stepId(), currentStep.modelClass(), currentPrompt, userToken, currentStep.skill()
                     );
 
                     PythonWorkerActivity.StepExecutionResult stepResult = activity.executeModelStep(stepRequest);
@@ -429,7 +429,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
                         if (requiresApproval) {
                             currentStatus = "WAITING_APPROVAL";
-                            this.pendingApproval = new PendingApprovalInfo(runId, toolName, toolArguments, null, System.currentTimeMillis());
+                            this.pendingApproval = new PendingApprovalInfo(runId, toolName, toolArguments, null, now());
                             boolean signalReceived = awaitApproval(Duration.ofHours(24));
 
                             if (!signalReceived || !Boolean.TRUE.equals(isApproved)) {
@@ -454,7 +454,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                         // Execute tool in Python Worker Activity
                         currentStatus = "EXECUTING_TOOL";
                         PythonWorkerActivity.ToolExecutionRequest toolRequest = new PythonWorkerActivity.ToolExecutionRequest(
-                            runId, toolName, toolArguments, userId, userToken
+                            runId, toolName, toolArguments, userId, userToken, agentName
                         );
 
                         PythonWorkerActivity.ToolExecutionResult toolResult = activity.executeTool(toolRequest);
@@ -636,21 +636,37 @@ public class AgentWorkflowImpl implements AgentWorkflow {
         this.receivedEvents.put(key, payloadJson != null ? payloadJson : "{}");
     }
 
-    private boolean awaitEventSignal(String lookupKey, Duration timeout) {
+    private static boolean isRunningInWorkflow() {
         try {
-            return Workflow.await(timeout, () -> receivedEvents.containsKey(lookupKey));
-        } catch (Throwable e) {
-            long deadline = System.currentTimeMillis() + Math.min(timeout.toMillis(), 10000);
-            while (System.currentTimeMillis() < deadline && !receivedEvents.containsKey(lookupKey)) {
-                try {
-                    Thread.sleep(20);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-            return receivedEvents.containsKey(lookupKey);
+            Workflow.currentTimeMillis();
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
+    }
+
+    private long now() {
+        if (isRunningInWorkflow()) {
+            return Workflow.currentTimeMillis();
+        }
+        return System.currentTimeMillis();
+    }
+
+    private boolean awaitEventSignal(String lookupKey, Duration timeout) {
+        if (isRunningInWorkflow()) {
+            return Workflow.await(timeout, () -> receivedEvents.containsKey(lookupKey));
+        }
+        // Direct POJO unit test execution or simulation outside Temporal workflow thread
+        long deadline = System.currentTimeMillis() + Math.min(timeout.toMillis(), 10000);
+        while (System.currentTimeMillis() < deadline && !receivedEvents.containsKey(lookupKey)) {
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return receivedEvents.containsKey(lookupKey);
     }
 
     @Override
@@ -669,21 +685,20 @@ public class AgentWorkflowImpl implements AgentWorkflow {
     }
 
     private boolean awaitApproval(Duration timeout) {
-        try {
+        if (isRunningInWorkflow()) {
             return Workflow.await(timeout, () -> isApproved != null);
-        } catch (Throwable e) {
-            // Direct POJO unit test execution or simulation outside Temporal workflow thread
-            long deadline = System.currentTimeMillis() + Math.min(timeout.toMillis(), 10000);
-            while (System.currentTimeMillis() < deadline && isApproved == null) {
-                try {
-                    Thread.sleep(20);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-            return isApproved != null;
         }
+        // Direct POJO unit test execution or simulation outside Temporal workflow thread
+        long deadline = System.currentTimeMillis() + Math.min(timeout.toMillis(), 10000);
+        while (System.currentTimeMillis() < deadline && isApproved == null) {
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return isApproved != null;
     }
 
     private void checkpointStep(String runId, int stepIndex, String stepId) {

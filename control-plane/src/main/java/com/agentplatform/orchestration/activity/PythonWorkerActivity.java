@@ -173,8 +173,20 @@ public interface PythonWorkerActivity {
         String stepId,
         String modelClass,
         String fullPrompt,
-        String userToken
-    ) {}
+        String userToken,
+        @Nullable String skill
+    ) {
+        public StepExecutionRequest(
+            String runId,
+            String agentName,
+            String stepId,
+            String modelClass,
+            String fullPrompt,
+            String userToken
+        ) {
+            this(runId, agentName, stepId, modelClass, fullPrompt, userToken, null);
+        }
+    }
 
     record StepExecutionResult(
         boolean isSuccess,
@@ -190,8 +202,19 @@ public interface PythonWorkerActivity {
         String toolName,
         Map<String, Object> arguments,
         String userId,
-        String userToken
-    ) {}
+        String userToken,
+        @Nullable String agentName
+    ) {
+        public ToolExecutionRequest(
+            String runId,
+            String toolName,
+            Map<String, Object> arguments,
+            String userId,
+            String userToken
+        ) {
+            this(runId, toolName, arguments, userId, userToken, null);
+        }
+    }
 
     record ToolExecutionResult(
         boolean success,

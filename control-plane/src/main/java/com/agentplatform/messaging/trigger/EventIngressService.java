@@ -19,7 +19,7 @@ import software.amazon.awssdk.services.sqs.model.ReceiveMessageResponse;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ConcurrentLinkedDeque;
 
 /**
  * Enterprise Event Ingress Trigger Service.
@@ -72,7 +72,15 @@ public class EventIngressService {
     private final ObjectMapper objectMapper;
     private final @Nullable SqsClient sqsClient;
     private final Map<String, AgentSpec> registeredSpecs = new ConcurrentHashMap<>();
-    private final List<IngressOutcome> processedOutcomes = new CopyOnWriteArrayList<>();
+    private static final int MAX_OUTCOMES_HISTORY = 500;
+    private final ConcurrentLinkedDeque<IngressOutcome> processedOutcomes = new ConcurrentLinkedDeque<>();
+
+    private void recordOutcome(IngressOutcome outcome) {
+        processedOutcomes.add(outcome);
+        while (processedOutcomes.size() > MAX_OUTCOMES_HISTORY) {
+            processedOutcomes.pollFirst();
+        }
+    }
 
     public EventIngressService(
         AgentRepository agentRepo,
@@ -95,7 +103,7 @@ public class EventIngressService {
     }
 
     public List<IngressOutcome> getProcessedOutcomes() {
-        return Collections.unmodifiableList(processedOutcomes);
+        return List.copyOf(processedOutcomes);
     }
 
     public void clearProcessedOutcomes() {
@@ -117,7 +125,7 @@ public class EventIngressService {
                 if ("kafka".equalsIgnoreCase(trigger.type()) && topic.equalsIgnoreCase(trigger.topic())) {
                     IngressOutcome outcome = evaluateAndTrigger(spec, trigger, payload, key);
                     outcomes.add(outcome);
-                    processedOutcomes.add(outcome);
+                    recordOutcome(outcome);
                 }
             }
         }
@@ -125,7 +133,7 @@ public class EventIngressService {
         if (outcomes.isEmpty()) {
             IngressOutcome noMatch = IngressOutcome.noMatch("No active agents configured for Kafka topic: " + topic);
             outcomes.add(noMatch);
-            processedOutcomes.add(noMatch);
+            recordOutcome(noMatch);
         }
         return outcomes;
     }
@@ -148,17 +156,19 @@ public class EventIngressService {
                     if (match) {
                         IngressOutcome outcome = evaluateAndTrigger(spec, trigger, body, messageId);
                         outcomes.add(outcome);
-                        processedOutcomes.add(outcome);
+                        recordOutcome(outcome);
 
-                        // If successfully processed or duplicate, delete message from queue if client & handle available
-                        if (("TRIGGERED".equals(outcome.status()) || "DUPLICATE".equals(outcome.status()))
-                                && receiptHandle != null && sqsClient != null) {
+                        // Delete message from queue if triggered, duplicate, or filtered out (prevents redelivery loops)
+                        boolean shouldDelete = "TRIGGERED".equals(outcome.status())
+                                || "DUPLICATE".equals(outcome.status())
+                                || "FILTERED_OUT".equals(outcome.status());
+                        if (shouldDelete && receiptHandle != null && sqsClient != null) {
                             try {
                                 sqsClient.deleteMessage(DeleteMessageRequest.builder()
                                         .queueUrl(queueUrl)
                                         .receiptHandle(receiptHandle)
                                         .build());
-                                log.debug("Deleted SQS message [{}] from queue [{}]", messageId, queueUrl);
+                                log.debug("Deleted SQS message [{}] ({}) from queue [{}]", messageId, outcome.status(), queueUrl);
                             } catch (Exception e) {
                                 log.warn("Failed to delete SQS message [{}] from queue [{}]: {}", messageId, queueUrl, e.getMessage());
                             }
@@ -171,7 +181,20 @@ public class EventIngressService {
         if (outcomes.isEmpty()) {
             IngressOutcome noMatch = IngressOutcome.noMatch("No active agents configured for SQS queue: " + queueUrl);
             outcomes.add(noMatch);
-            processedOutcomes.add(noMatch);
+            recordOutcome(noMatch);
+
+            // Acknowledge unmatched messages so poison pills do not create infinite polling loops
+            if (receiptHandle != null && sqsClient != null) {
+                try {
+                    sqsClient.deleteMessage(DeleteMessageRequest.builder()
+                            .queueUrl(queueUrl)
+                            .receiptHandle(receiptHandle)
+                            .build());
+                    log.debug("Deleted unmatched SQS message [{}] from queue [{}]", messageId, queueUrl);
+                } catch (Exception e) {
+                    log.warn("Failed to delete unmatched SQS message [{}] from queue [{}]: {}", messageId, queueUrl, e.getMessage());
+                }
+            }
         }
         return outcomes;
     }
@@ -226,7 +249,7 @@ public class EventIngressService {
                 if ("webhook".equalsIgnoreCase(trigger.type())) {
                     IngressOutcome outcome = evaluateAndTrigger(spec, trigger, body, null);
                     outcomes.add(outcome);
-                    processedOutcomes.add(outcome);
+                    recordOutcome(outcome);
                 }
             }
         }
@@ -234,7 +257,7 @@ public class EventIngressService {
         if (outcomes.isEmpty()) {
             IngressOutcome noMatch = IngressOutcome.noMatch("No active agents configured for Webhook: " + webhookPath);
             outcomes.add(noMatch);
-            processedOutcomes.add(noMatch);
+            recordOutcome(noMatch);
         }
         return outcomes;
     }
@@ -282,10 +305,12 @@ public class EventIngressService {
                 log.info("Successfully triggered agent [{}] run [{}] via event ingress.", agentName, launchResult.runId());
                 return IngressOutcome.triggered(agentName, launchResult.runId(), dedupRedisKey);
             } else {
+                clusterConfigStore.delete(dedupRedisKey);
                 return IngressOutcome.error(agentName, launchResult.error() != null ? launchResult.error() : "Failed to launch run");
             }
         } catch (Exception e) {
             log.error("Failed to launch agent [{}] run for incoming event: {}", agentName, e.getMessage(), e);
+            clusterConfigStore.delete(dedupRedisKey);
             return IngressOutcome.error(agentName, "Execution failure: " + e.getMessage());
         }
     }

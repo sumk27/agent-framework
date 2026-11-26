@@ -834,4 +834,44 @@ class AgentWorkflowTest {
         assertThat(executedSteps).containsExactly("step_2", "step_3");
         assertThat(forkResult.finalOutput()).contains("Final pipeline complete with step 3");
     }
+
+    @Test
+    @DisplayName("Workflow propagates step-level skill scoping into StepExecutionRequest")
+    void testStepLevelSkillScopingPropagated() {
+        java.util.concurrent.atomic.AtomicReference<String> capturedSkill = new java.util.concurrent.atomic.AtomicReference<>();
+
+        PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
+            @Override
+            public AgentPlan loadAgentPlan(String agentName, String environment) {
+                return new AgentPlan(
+                    agentName, "1.0.0", "Instructions",
+                    List.of(
+                        new StepPlan.Builder("step_1")
+                            .modelClass("FAST_CHEAP")
+                            .systemPrompt("Step prompt")
+                            .skill("security-hardening")
+                            .build()
+                    ),
+                    Map.of(), 5
+                );
+            }
+
+            @Override
+            public StepExecutionResult executeModelStep(StepExecutionRequest request) {
+                capturedSkill.set(request.skill());
+                return new StepExecutionResult(true, "Security checks complete", false, "", Map.of(), 20);
+            }
+
+            @Override
+            public ToolExecutionResult executeTool(ToolExecutionRequest request) {
+                return new ToolExecutionResult(true, "{}", "", 10L);
+            }
+        };
+
+        AgentWorkflowImpl workflow = new AgentWorkflowImpl(new HookExecutionEngine(), HooksConfig.empty(), mockActivity);
+        var result = workflow.runAgent("run-skill-1", "sec-agent", "Audit security", "prod", "user1", AgentWorkflow.ExecutionContext.root());
+
+        assertThat(result.status()).isEqualTo("COMPLETED");
+        assertThat(capturedSkill.get()).isEqualTo("security-hardening");
+    }
 }

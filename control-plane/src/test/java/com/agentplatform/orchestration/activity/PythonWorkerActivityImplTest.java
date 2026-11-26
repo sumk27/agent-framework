@@ -146,4 +146,111 @@ class PythonWorkerActivityImplTest {
         assertThat(capturedRequest.get().prompt()).contains("Always follow GAAP accounting standards.");
         assertThat(capturedRequest.get().tools()).hasSize(1);
     }
+
+    @Test
+    @DisplayName("executeTool scopes strictly to requested agentName and avoids cross-agent tool contamination")
+    void testExecuteToolScopedStrictlyToAgentName() {
+        com.agentplatform.repository.InMemoryStorage storage = new com.agentplatform.repository.InMemoryStorage();
+
+        // Agent A has a tool "shared_tool" with custom inline code A
+        com.agentplatform.spec.model.LocalToolDef toolA = new com.agentplatform.spec.model.LocalToolDef(
+            "shared_tool", "agent_a.py:run", "def run(): return 'A'", "Tool A", Map.of(), false, 15, null
+        );
+        com.agentplatform.spec.model.AgentSpec specA = com.agentplatform.spec.model.AgentSpec.builder(
+            new com.agentplatform.spec.model.MetadataDef("agent-a", "1.0.0", null, "prod", "team-a", "Agent A", List.of())
+        ).tools(new com.agentplatform.spec.model.ToolCollectionDef(List.of(toolA), List.of(), List.of(), List.of())).build();
+
+        // Agent B has a tool "shared_tool" with custom inline code B
+        com.agentplatform.spec.model.LocalToolDef toolB = new com.agentplatform.spec.model.LocalToolDef(
+            "shared_tool", "agent_b.py:run", "def run(): return 'B'", "Tool B", Map.of(), false, 45, null
+        );
+        com.agentplatform.spec.model.AgentSpec specB = com.agentplatform.spec.model.AgentSpec.builder(
+            new com.agentplatform.spec.model.MetadataDef("agent-b", "1.0.0", null, "prod", "team-b", "Agent B", List.of())
+        ).tools(new com.agentplatform.spec.model.ToolCollectionDef(List.of(toolB), List.of(), List.of(), List.of())).build();
+
+        storage.saveSpec("default-tenant", specA);
+        storage.saveSpec("default-tenant", specB);
+
+        java.util.concurrent.atomic.AtomicReference<String> executedEntrypoint = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicInteger executedTimeout = new java.util.concurrent.atomic.AtomicInteger();
+
+        RemoteWorkerClient mockWorkerClient = new RemoteWorkerClient() {
+            @Override
+            public ToolExecutionResponse executeRemoteTool(
+                String workerBaseUrl,
+                String name,
+                @org.jspecify.annotations.Nullable String entrypoint,
+                @org.jspecify.annotations.Nullable String inlineCode,
+                Map<String, Object> arguments,
+                int timeoutSeconds
+            ) {
+                executedEntrypoint.set(entrypoint);
+                executedTimeout.set(timeoutSeconds);
+                return new ToolExecutionResponse(true, "OK", null, 10L);
+            }
+        };
+
+        PythonWorkerActivityImpl activity = new PythonWorkerActivityImpl(
+            mockWorkerClient, "http://localhost:8000", null, null, storage
+        );
+
+        // Execute tool for agent-b specifically
+        PythonWorkerActivity.ToolExecutionRequest reqB = new PythonWorkerActivity.ToolExecutionRequest(
+            "run-12345", "shared_tool", Map.of(), "user_b", "tok_b", "agent-b"
+        );
+        PythonWorkerActivity.ToolExecutionResult resB = activity.executeTool(reqB);
+
+        assertThat(resB.success()).isTrue();
+        assertThat(executedEntrypoint.get()).isEqualTo("agent_b.py:run");
+        assertThat(executedTimeout.get()).isEqualTo(45);
+    }
+
+    @Test
+    @DisplayName("executeModelStep dynamically injects step-level skill instructions and declared tools")
+    void testExecuteModelStepWithStepSkillInjection() {
+        com.agentplatform.skills.registry.SkillRegistry registry = new com.agentplatform.skills.registry.SkillRegistry();
+        com.agentplatform.skills.model.SkillDef secSkill = com.agentplatform.skills.model.SkillDef.builder("owasp-defense")
+            .description("OWASP input sanitization playbook")
+            .instructions("Always sanitize inputs against SQL injection and command traversal.")
+            .tools(List.of("sql_sanitizer", "path_validator"))
+            .version("1.0.0")
+            .build();
+        registry.registerSkill(secSkill);
+
+        java.util.concurrent.atomic.AtomicReference<com.agentplatform.llm.LLMRequest> capturedReq = new java.util.concurrent.atomic.AtomicReference<>();
+        com.agentplatform.llm.LLMProviderService mockLLM = new com.agentplatform.llm.LLMProviderService() {
+            @Override
+            public com.agentplatform.llm.LLMResponse generate(com.agentplatform.llm.LLMRequest req) {
+                capturedReq.set(req);
+                return new com.agentplatform.llm.LLMResponse("Sanitized inputs", "gpt-4o-mini", "openai", 20, 10, 50L, 0.0001, List.of());
+            }
+
+            @Override
+            public void stream(com.agentplatform.llm.LLMRequest request, java.util.function.Consumer<String> onToken, Runnable onComplete, java.util.function.Consumer<Throwable> onError) {
+                onComplete.run();
+            }
+        };
+
+        RemoteWorkerClient mockWorkerClient = new RemoteWorkerClient();
+        PythonWorkerActivityImpl activity = new PythonWorkerActivityImpl(
+            mockWorkerClient, "http://localhost:8000", mockLLM, null, null, null, registry
+        );
+
+        PythonWorkerActivity.StepExecutionRequest req = new PythonWorkerActivity.StepExecutionRequest(
+            "run-sec-1", "general-agent", "step-input-check", "DEFAULT",
+            "Process user login payload", "tok-123", "owasp-defense"
+        );
+
+        PythonWorkerActivity.StepExecutionResult res = activity.executeModelStep(req);
+        assertThat(res.isSuccess()).isTrue();
+        assertThat(capturedReq.get()).isNotNull();
+        assertThat(capturedReq.get().systemPrompt()).contains("## Active Step Skill: owasp-defense");
+        assertThat(capturedReq.get().systemPrompt()).contains("Always sanitize inputs against SQL injection");
+        // Verify declared tools from skill were mounted into LLM request
+        List<String> toolNames = capturedReq.get().tools().stream()
+            .map(t -> (Map<?, ?>) t.get("function"))
+            .map(fn -> String.valueOf(fn.get("name")))
+            .toList();
+        assertThat(toolNames).contains("sql_sanitizer", "path_validator");
+    }
 }

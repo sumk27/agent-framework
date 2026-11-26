@@ -15,6 +15,7 @@ import com.agentplatform.messaging.KafkaRunResultPublisher;
 import com.agentplatform.messaging.RunResultPublisher;
 import com.agentplatform.messaging.sink.AgentOutputSinkService;
 import com.agentplatform.messaging.trigger.EventIngressService;
+import com.agentplatform.skills.registry.SkillRegistry;
 import com.agentplatform.repository.InMemoryStorage;
 import com.agentplatform.repository.PlatformStorage;
 import com.agentplatform.repository.RedisStorage;
@@ -577,10 +578,11 @@ public class Application {
             com.agentplatform.orchestration.activity.RemoteWorkerClient workerClient,
             com.agentplatform.llm.LLMProviderService llmService,
             com.agentplatform.security.tokenbroker.TokenBroker tokenBroker,
-            com.agentplatform.repository.PlatformStorage storage) {
+            com.agentplatform.repository.PlatformStorage storage,
+            @Nullable SkillRegistry skillRegistry) {
         String primaryWorker = workerEndpoints.split(",")[0].trim();
         return new com.agentplatform.orchestration.activity.PythonWorkerActivityImpl(
-                workerClient, primaryWorker, llmService, tokenBroker, storage);
+                workerClient, primaryWorker, llmService, tokenBroker, storage, null, skillRegistry);
     }
 
     @Bean

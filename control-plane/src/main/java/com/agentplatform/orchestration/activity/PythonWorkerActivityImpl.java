@@ -7,6 +7,7 @@ import com.agentplatform.llm.OutputSchemaValidator;
 import com.agentplatform.repository.AgentRepository;
 import com.agentplatform.repository.CheckpointStore;
 import com.agentplatform.security.tokenbroker.TokenBroker;
+import com.agentplatform.skills.registry.SkillRegistry;
 import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.spec.model.LocalToolDef;
 import com.agentplatform.spec.model.MCPDef;
@@ -37,6 +38,7 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
     private final @Nullable TokenBroker tokenBroker;
     private final @Nullable AgentRepository agentRepo;
     private final @Nullable CheckpointStore checkpointStore;
+    private final @Nullable SkillRegistry skillRegistry;
     private final ObjectMapper objectMapper;
 
     public PythonWorkerActivityImpl(RemoteWorkerClient workerClient, String workerUrl) {
@@ -59,7 +61,7 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
         @Nullable TokenBroker tokenBroker,
         @Nullable AgentRepository agentRepo
     ) {
-        this(workerClient, workerUrl, llmService, tokenBroker, agentRepo, agentRepo instanceof CheckpointStore cs ? cs : null);
+        this(workerClient, workerUrl, llmService, tokenBroker, agentRepo, agentRepo instanceof CheckpointStore cs ? cs : null, null);
     }
 
     public PythonWorkerActivityImpl(
@@ -70,12 +72,25 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
         @Nullable AgentRepository agentRepo,
         @Nullable CheckpointStore checkpointStore
     ) {
+        this(workerClient, workerUrl, llmService, tokenBroker, agentRepo, checkpointStore, null);
+    }
+
+    public PythonWorkerActivityImpl(
+        RemoteWorkerClient workerClient,
+        String workerUrl,
+        @Nullable LLMProviderService llmService,
+        @Nullable TokenBroker tokenBroker,
+        @Nullable AgentRepository agentRepo,
+        @Nullable CheckpointStore checkpointStore,
+        @Nullable SkillRegistry skillRegistry
+    ) {
         this.workerClient = workerClient;
         this.workerUrl = workerUrl.replaceAll("/+$", "");
         this.llmService = llmService;
         this.tokenBroker = tokenBroker;
         this.agentRepo = agentRepo;
         this.checkpointStore = checkpointStore;
+        this.skillRegistry = skillRegistry;
         this.objectMapper = new ObjectMapper();
     }
 
@@ -142,6 +157,36 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
                                 "parameters", Map.of("type", "object")
                             )
                         ));
+                    }
+                }
+
+                // Step-level Skill Scoping: Dynamically inject active skill playbook and declared tools
+                if (request.skill() != null && !request.skill().isBlank() && skillRegistry != null) {
+                    var skillOpt = skillRegistry.getSkill(request.skill());
+                    if (skillOpt.isPresent()) {
+                        var sk = skillOpt.get();
+                        String playbookInstructions = sk.instructions().trim();
+                        if (!systemInstructions.contains(playbookInstructions)) {
+                            systemInstructions = systemInstructions.isBlank()
+                                ? "## Active Step Skill: " + sk.name() + "\n" + playbookInstructions
+                                : systemInstructions + "\n\n## Active Step Skill: " + sk.name() + "\n" + playbookInstructions;
+                        }
+                        for (String toolName : sk.tools()) {
+                            boolean alreadyExists = tools.stream().anyMatch(t -> {
+                                var fn = (Map<?, ?>) t.get("function");
+                                return fn != null && toolName.equalsIgnoreCase(String.valueOf(fn.get("name")));
+                            });
+                            if (!alreadyExists) {
+                                tools.add(Map.of(
+                                    "type", "function",
+                                    "function", Map.of(
+                                        "name", toolName,
+                                        "description", "Skill declared tool: " + toolName,
+                                        "parameters", Map.of("type", "object")
+                                    )
+                                ));
+                            }
+                        }
                     }
                 }
 
@@ -250,8 +295,15 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
         int timeout = 30;
 
         if (agentRepo != null) {
-            AgentSpec spec = agentRepo.getSpec("default-tenant", request.runId(), "1.0.0")
-                .orElseGet(() -> agentRepo.listAllSpecs("default-tenant").stream().findFirst().orElse(null));
+            AgentSpec spec = null;
+            if (request.agentName() != null && !request.agentName().isBlank()) {
+                String aName = request.agentName();
+                spec = agentRepo.getSpec("default-tenant", aName, "1.0.0")
+                    .or(() -> agentRepo.listAllSpecs("default-tenant").stream()
+                        .filter(s -> s.metadata().name().equalsIgnoreCase(aName))
+                        .findFirst())
+                    .orElse(null);
+            }
             if (spec != null) {
                 for (LocalToolDef lt : spec.tools().local()) {
                     if (lt.name().equalsIgnoreCase(request.toolName())) {
