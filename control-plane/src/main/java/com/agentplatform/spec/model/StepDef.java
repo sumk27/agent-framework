@@ -98,7 +98,11 @@ public record StepDef(
 
     @JsonProperty("eventCorrelationKey")
     @Nullable
-    String eventCorrelationKey
+    String eventCorrelationKey,
+
+    @JsonProperty("skill")
+    @Nullable
+    String skill
 ) {
     public StepDef(
         String id,
@@ -107,11 +111,11 @@ public record StepDef(
         List<String> tools,
         int timeoutSeconds
     ) {
-        this(id, modelClass, systemPrompt, tools, timeoutSeconds, null, null, null, null, null, null, null, null, null, null, null, null, null, "latest", null, null);
+        this(id, modelClass, systemPrompt, tools, timeoutSeconds, null, null, null, null, null, null, null, null, null, null, null, null, null, "latest", null, null, null);
     }
 
     public static StepDef directTool(String id, String directTool, int timeoutSeconds) {
-        return new StepDef(id, null, null, List.of(), timeoutSeconds, null, null, null, directTool, null, null, null, null, null, null, null, null, null, "latest", null, null);
+        return new StepDef(id, null, null, List.of(), timeoutSeconds, null, null, null, directTool, null, null, null, null, null, null, null, null, null, "latest", null, null, null);
     }
 
     public static StepDef directTool(String id, String directTool) {
@@ -126,7 +130,7 @@ public record StepDef(
         @Nullable String next,
         @Nullable String onError
     ) {
-        return new StepDef(id, null, null, List.of(), 60, null, next, null, null, null, null, null, null, null, subagent, subagentInput, sharedMemoryMount, onError, "latest", null, null);
+        return new StepDef(id, null, null, List.of(), 60, null, next, null, null, null, null, null, null, null, subagent, subagentInput, sharedMemoryMount, onError, "latest", null, null, null);
     }
 
     public static StepDef subagent(String id, String subagent, @Nullable String subagentInput, @Nullable String next) {
@@ -140,7 +144,7 @@ public record StepDef(
         @Nullable String next,
         @Nullable String onError
     ) {
-        return new StepDef(id, null, null, List.of(), 3600, null, next, null, null, null, null, null, null, null, null, null, null, onError, "latest", eventName, correlationKey);
+        return new StepDef(id, null, null, List.of(), 3600, null, next, null, null, null, null, null, null, null, null, null, null, onError, "latest", eventName, correlationKey, null);
     }
 
     public static StepDef awaitEvent(String id, String eventName, @Nullable String correlationKey) {
@@ -172,7 +176,8 @@ public record StepDef(
             .onError(onError)
             .historyMode(historyMode)
             .awaitEvent(awaitEvent)
-            .eventCorrelationKey(eventCorrelationKey);
+            .eventCorrelationKey(eventCorrelationKey)
+            .skill(skill);
     }
 
     public static class Builder {
@@ -197,6 +202,7 @@ public record StepDef(
         private String historyMode = "latest";
         private @Nullable String awaitEvent;
         private @Nullable String eventCorrelationKey;
+        private @Nullable String skill;
 
         public Builder(String id) {
             this.id = id;
@@ -222,6 +228,7 @@ public record StepDef(
         public Builder historyMode(String historyMode) { this.historyMode = historyMode; return this; }
         public Builder awaitEvent(@Nullable String awaitEvent) { this.awaitEvent = awaitEvent; return this; }
         public Builder eventCorrelationKey(@Nullable String eventCorrelationKey) { this.eventCorrelationKey = eventCorrelationKey; return this; }
+        public Builder skill(@Nullable String skill) { this.skill = skill; return this; }
 
         public StepDef build() {
             return new StepDef(
@@ -229,7 +236,7 @@ public record StepDef(
                 outputSchema, next, temperature, directTool, branchRoutes,
                 toolChoice, parallelToolCalls, maxRetries, onExceeded,
                 subagent, subagentInput, sharedMemoryMount, onError,
-                historyMode, awaitEvent, eventCorrelationKey
+                historyMode, awaitEvent, eventCorrelationKey, skill
             );
         }
     }

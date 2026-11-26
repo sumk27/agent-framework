@@ -329,7 +329,8 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
                     s.onError(),
                     s.historyMode(),
                     s.awaitEvent(),
-                    s.eventCorrelationKey()
+                    s.eventCorrelationKey(),
+                    s.skill()
                 ));
             }
         }

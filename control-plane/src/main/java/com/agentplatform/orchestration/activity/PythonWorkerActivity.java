@@ -31,7 +31,8 @@ public interface PythonWorkerActivity {
         @Nullable String onError,
         @Nullable String historyMode,
         @Nullable String awaitEvent,
-        @Nullable String eventCorrelationKey
+        @Nullable String eventCorrelationKey,
+        @Nullable String skill
     ) {
         public StepPlan(
             String stepId,
@@ -42,20 +43,20 @@ public interface PythonWorkerActivity {
             @Nullable Map<String, Object> outputSchema,
             @Nullable String nextStepId
         ) {
-            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, null, null, null, null, null, null, null, null, "latest", null, null);
+            this(stepId, modelClass, systemPrompt, tools, temperature, outputSchema, nextStepId, null, null, null, null, null, null, null, null, "latest", null, null, null);
         }
 
         public static StepPlan directTool(String stepId, String directTool, @Nullable String nextStepId) {
-            return new StepPlan(stepId, "FAST_CHEAP", null, List.of(), null, null, nextStepId, directTool, null, null, null, null, null, null, null, "latest", null, null);
+            return new StepPlan(stepId, "FAST_CHEAP", null, List.of(), null, null, nextStepId, directTool, null, null, null, null, null, null, null, "latest", null, null, null);
         }
 
         public static StepPlan subagent(String stepId, String subagent, @Nullable String subagentInput, @Nullable String nextStepId) {
-            return new StepPlan(stepId, "FAST_CHEAP", null, List.of(), null, null, nextStepId, null, null, null, null, subagent, subagentInput, null, null, "latest", null, null);
+            return new StepPlan(stepId, "FAST_CHEAP", null, List.of(), null, null, nextStepId, null, null, null, null, subagent, subagentInput, null, null, "latest", null, null, null);
         }
 
         public static StepPlan awaitEvent(String stepId, String awaitEvent, String eventCorrelationKey, @Nullable String nextStepId) {
             return new StepPlan(
-                stepId, "FAST_CHEAP", null, List.of(), null, null, nextStepId, null, null, null, null, null, null, null, null, "latest", awaitEvent, eventCorrelationKey
+                stepId, "FAST_CHEAP", null, List.of(), null, null, nextStepId, null, null, null, null, null, null, null, null, "latest", awaitEvent, eventCorrelationKey, null
             );
         }
 
@@ -81,7 +82,8 @@ public interface PythonWorkerActivity {
                 .onError(onError)
                 .historyMode(historyMode)
                 .awaitEvent(awaitEvent)
-                .eventCorrelationKey(eventCorrelationKey);
+                .eventCorrelationKey(eventCorrelationKey)
+                .skill(skill);
         }
 
         public static class Builder {
@@ -103,6 +105,7 @@ public interface PythonWorkerActivity {
             private String historyMode = "latest";
             private @Nullable String awaitEvent;
             private @Nullable String eventCorrelationKey;
+            private @Nullable String skill;
 
             public Builder(String stepId) { this.stepId = stepId; }
             public Builder modelClass(String modelClass) { this.modelClass = modelClass; return this; }
@@ -122,13 +125,14 @@ public interface PythonWorkerActivity {
             public Builder historyMode(String historyMode) { this.historyMode = historyMode; return this; }
             public Builder awaitEvent(@Nullable String awaitEvent) { this.awaitEvent = awaitEvent; return this; }
             public Builder eventCorrelationKey(@Nullable String eventCorrelationKey) { this.eventCorrelationKey = eventCorrelationKey; return this; }
+            public Builder skill(@Nullable String skill) { this.skill = skill; return this; }
 
             public StepPlan build() {
                 return new StepPlan(
                     stepId, modelClass, systemPrompt, tools, temperature, outputSchema,
                     nextStepId, directTool, branchRoutes, maxRetries, onExceeded,
                     subagent, subagentInput, sharedMemoryMount, onError,
-                    historyMode, awaitEvent, eventCorrelationKey
+                    historyMode, awaitEvent, eventCorrelationKey, skill
                 );
             }
         }

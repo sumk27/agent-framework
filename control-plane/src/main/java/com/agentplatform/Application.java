@@ -294,6 +294,15 @@ public class Application {
     }
 
     @Bean
+    public com.agentplatform.messaging.trigger.ContinuousEventIngressDaemon continuousEventIngressDaemon(
+            com.agentplatform.messaging.trigger.EventIngressService eventIngressService,
+            PlatformProperties properties,
+            @Nullable SqsClient sqsClient) {
+        return new com.agentplatform.messaging.trigger.ContinuousEventIngressDaemon(
+                eventIngressService, properties, sqsClient, java.util.List.of());
+    }
+
+    @Bean
     public com.agentplatform.skills.registry.SkillRegistry skillRegistry(
             @Value("${agentplatform.skills.path:./skills}") String skillsPath,
             @Value("${agentplatform.skills.auto-scan:true}") boolean autoScan) {
