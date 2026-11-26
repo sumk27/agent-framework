@@ -136,11 +136,22 @@ public interface PythonWorkerActivity {
         long durationMs
     ) {}
 
+    record StepCheckpointRequest(
+        String runId,
+        int stepNumber,
+        String nodeName,
+        String stateSnapshotJson
+    ) {}
+
     @ActivityMethod
     StepExecutionResult executeModelStep(StepExecutionRequest request);
 
     @ActivityMethod
     ToolExecutionResult executeTool(ToolExecutionRequest request);
+
+    @ActivityMethod
+    default void recordCheckpoint(StepCheckpointRequest request) {
+    }
 
     @ActivityMethod
     default AgentPlan loadAgentPlan(String agentName, String environment) {

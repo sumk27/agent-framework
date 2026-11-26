@@ -5,6 +5,7 @@ import com.agentplatform.llm.LLMRequest;
 import com.agentplatform.llm.LLMResponse;
 import com.agentplatform.llm.OutputSchemaValidator;
 import com.agentplatform.repository.AgentRepository;
+import com.agentplatform.repository.CheckpointStore;
 import com.agentplatform.security.tokenbroker.TokenBroker;
 import com.agentplatform.spec.model.AgentSpec;
 import com.agentplatform.spec.model.LocalToolDef;
@@ -35,6 +36,7 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
     private final @Nullable LLMProviderService llmService;
     private final @Nullable TokenBroker tokenBroker;
     private final @Nullable AgentRepository agentRepo;
+    private final @Nullable CheckpointStore checkpointStore;
     private final ObjectMapper objectMapper;
 
     public PythonWorkerActivityImpl(RemoteWorkerClient workerClient, String workerUrl) {
@@ -57,12 +59,38 @@ public class PythonWorkerActivityImpl implements PythonWorkerActivity {
         @Nullable TokenBroker tokenBroker,
         @Nullable AgentRepository agentRepo
     ) {
+        this(workerClient, workerUrl, llmService, tokenBroker, agentRepo, agentRepo instanceof CheckpointStore cs ? cs : null);
+    }
+
+    public PythonWorkerActivityImpl(
+        RemoteWorkerClient workerClient,
+        String workerUrl,
+        @Nullable LLMProviderService llmService,
+        @Nullable TokenBroker tokenBroker,
+        @Nullable AgentRepository agentRepo,
+        @Nullable CheckpointStore checkpointStore
+    ) {
         this.workerClient = workerClient;
         this.workerUrl = workerUrl.replaceAll("/+$", "");
         this.llmService = llmService;
         this.tokenBroker = tokenBroker;
         this.agentRepo = agentRepo;
+        this.checkpointStore = checkpointStore;
         this.objectMapper = new ObjectMapper();
+    }
+
+    @Override
+    public void recordCheckpoint(StepCheckpointRequest request) {
+        if (checkpointStore != null) {
+            checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                request.runId(),
+                request.stepNumber(),
+                request.nodeName(),
+                request.stateSnapshotJson(),
+                "[]",
+                Instant.now()
+            ));
+        }
     }
 
     @Override

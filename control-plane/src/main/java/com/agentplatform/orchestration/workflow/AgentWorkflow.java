@@ -27,32 +27,55 @@ public interface AgentWorkflow {
     ) {}
 
     /**
-     * Subagent and Child Workflow Execution Context.
-     * Propagates recursion depth, cycle prevention call stack, userToken, and shared memory mount keys.
+     * Subagent, Child Workflow, and Time-Travel Forking Execution Context.
+     * Propagates recursion depth, cycle prevention call stack, userToken, shared memory mount keys,
+     * starting step override, and re-hydrated state tree snapshots for time-travel execution.
      */
     record ExecutionContext(
         int callDepth,
         List<String> callStack,
         @Nullable String sharedMemoryMount,
-        @Nullable String userToken
+        @Nullable String userToken,
+        @Nullable String startStepId,
+        @Nullable Map<String, Object> initialSeedState,
+        @Nullable String forkedFromRunId
     ) {
         public ExecutionContext {
             callStack = callStack == null ? List.of() : List.copyOf(callStack);
             userToken = userToken == null ? "" : userToken;
+            initialSeedState = initialSeedState == null ? null : Map.copyOf(initialSeedState);
+        }
+
+        public ExecutionContext(
+            int callDepth,
+            List<String> callStack,
+            @Nullable String sharedMemoryMount,
+            @Nullable String userToken
+        ) {
+            this(callDepth, callStack, sharedMemoryMount, userToken, null, null, null);
         }
 
         public static ExecutionContext root() {
-            return new ExecutionContext(0, List.of(), null, "");
+            return new ExecutionContext(0, List.of(), null, "", null, null, null);
         }
 
         public static ExecutionContext rootWithToken(@Nullable String userToken) {
-            return new ExecutionContext(0, List.of(), null, userToken);
+            return new ExecutionContext(0, List.of(), null, userToken, null, null, null);
+        }
+
+        public static ExecutionContext forked(
+            String startStepId,
+            Map<String, Object> initialSeedState,
+            String forkedFromRunId,
+            @Nullable String userToken
+        ) {
+            return new ExecutionContext(0, List.of(), null, userToken, startStepId, initialSeedState, forkedFromRunId);
         }
 
         public ExecutionContext child(String agentName, @Nullable String mount) {
             List<String> nextStack = new ArrayList<>(callStack);
             nextStack.add(agentName);
-            return new ExecutionContext(callDepth + 1, nextStack, mount, userToken);
+            return new ExecutionContext(callDepth + 1, nextStack, mount, userToken, null, null, null);
         }
     }
 

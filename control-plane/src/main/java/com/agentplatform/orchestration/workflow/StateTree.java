@@ -55,6 +55,49 @@ public class StateTree {
         context.put(key, value);
     }
 
+    public @Nullable Object getContextVariable(String key) {
+        return context.get(key);
+    }
+
+    /**
+     * Re-hydrates a StateTree instance from a serialized checkpoint snapshot,
+     * binding the state to a new forked runId while preserving historical step outputs and context.
+     */
+    public static StateTree fromSnapshot(
+        Map<String, Object> snapshot,
+        String forkedRunId,
+        @Nullable ObjectMapper objectMapper
+    ) {
+        StateTree tree = new StateTree(forkedRunId, "", null, null, objectMapper);
+        if (snapshot.get("context") instanceof Map<?, ?> ctx) {
+            for (Map.Entry<?, ?> e : ctx.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    tree.context.put(String.valueOf(e.getKey()), e.getValue());
+                }
+            }
+        }
+        tree.context.put("runId", forkedRunId);
+
+        if (snapshot.get("steps") instanceof Map<?, ?> stepsMap) {
+            for (Map.Entry<?, ?> entry : stepsMap.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() instanceof Map<?, ?> stepData) {
+                    Map<String, Object> copy = new ConcurrentHashMap<>();
+                    for (Map.Entry<?, ?> sEntry : stepData.entrySet()) {
+                        if (sEntry.getKey() != null && sEntry.getValue() != null) {
+                            copy.put(String.valueOf(sEntry.getKey()), sEntry.getValue());
+                        }
+                    }
+                    tree.steps.put(String.valueOf(entry.getKey()), copy);
+                }
+            }
+        }
+        return tree;
+    }
+
+    public void removeStep(String stepId) {
+        steps.remove(stepId);
+    }
+
     /**
      * Records the output of a completed step using default 'latest' historyMode.
      */

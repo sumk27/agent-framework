@@ -956,4 +956,84 @@ class AgentApiE2ETest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$").isArray());
     }
+
+    @Test
+    void shouldQueryCheckpointsAndForkRun() throws Exception {
+        // 1. Create initial async run
+        String requestJson = """
+            {
+              "prompt": "Analyze market trends and prepare summary report",
+              "environment": "prod",
+              "sessionId": "sess-market-trends"
+            }
+            """;
+
+        var createRes = mockMvc.perform(post("/v1/agents/research-agent/runs")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(requestJson))
+            .andExpect(status().isAccepted())
+            .andReturn();
+
+        String runId = com.jayway.jsonpath.JsonPath.read(createRes.getResponse().getContentAsString(), "$.runId");
+
+        // 2. Query checkpoints for this run
+        mockMvc.perform(get("/v1/runs/" + runId + "/checkpoints"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$").isArray())
+            .andExpect(jsonPath("$[0].runId").value(runId))
+            .andExpect(jsonPath("$[0].nodeName").value("ingress"));
+
+        // Query specific checkpoint by step number
+        mockMvc.perform(get("/v1/runs/" + runId + "/checkpoints/1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.stepNumber").value(1))
+            .andExpect(jsonPath("$.nodeName").value("ingress"));
+
+        // 3. Fork run in RETRY_STEP mode
+        String forkJson = """
+            {
+              "fromStepId": "ingress",
+              "forkMode": "RETRY_STEP",
+              "promptOverride": "Analyze market trends with focus on EMEA region",
+              "parameterOverrides": {
+                "region": "EMEA"
+              }
+            }
+            """;
+
+        var forkRes = mockMvc.perform(post("/v1/runs/" + runId + "/fork")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(forkJson))
+            .andExpect(status().isAccepted())
+            .andExpect(jsonPath("$.forkedRunId").exists())
+            .andExpect(jsonPath("$.parentRunId").value(runId))
+            .andExpect(jsonPath("$.forkMode").value("RETRY_STEP"))
+            .andExpect(jsonPath("$.status").value("RUNNING"))
+            .andReturn();
+
+        String forkedRunId = com.jayway.jsonpath.JsonPath.read(forkRes.getResponse().getContentAsString(), "$.forkedRunId");
+
+        // 4. Poll details of forked run
+        mockMvc.perform(get("/v1/runs/" + forkedRunId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.runId").value(forkedRunId))
+            .andExpect(jsonPath("$.inputPrompt").value("Analyze market trends with focus on EMEA region"))
+            .andExpect(jsonPath("$.checkpoints").isArray())
+            .andExpect(jsonPath("$.checkpoints[0].nodeName").value("fork_ingress"));
+
+        // 5. Fork run in RESUME_NEXT mode
+        String forkResumeJson = """
+            {
+              "fromStepId": "ingress",
+              "forkMode": "RESUME_NEXT"
+            }
+            """;
+
+        mockMvc.perform(post("/v1/runs/" + runId + "/fork")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(forkResumeJson))
+            .andExpect(status().isAccepted())
+            .andExpect(jsonPath("$.parentRunId").value(runId))
+            .andExpect(jsonPath("$.forkMode").value("RESUME_NEXT"));
+    }
 }

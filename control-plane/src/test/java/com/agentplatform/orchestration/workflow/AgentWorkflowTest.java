@@ -744,4 +744,96 @@ class AgentWorkflowTest {
         assertThat(collectorData.get("executionCount")).isEqualTo(2);
         assertThat(collectorData.get("output")).isEqualTo(List.of("item-1", "item-2"));
     }
+
+    @Test
+    @DisplayName("Time-Travel Checkpoint & Snapshot: Rehydration and pruning")
+    void testStateTreeSnapshotRehydrationAndPruning() {
+        StateTree original = new StateTree("run-parent-1", "pipeline-agent", "user-1", "token-abc", null);
+        original.recordStepOutput("step_1", "{\"status\": \"OK\", \"count\": 42}", "latest");
+        original.recordStepOutput("step_2", "{\"computed\": 999}", "latest");
+
+        Map<String, Object> snapshot = original.getSnapshot();
+
+        // Re-hydrate for forked run
+        StateTree forked = StateTree.fromSnapshot(snapshot, "run-fork-100", null);
+        assertThat(forked.getContextVariable("runId")).isEqualTo("run-fork-100");
+        assertThat(forked.resolveText("Count is {{steps.step_1.output.count}}")).isEqualTo("Count is 42");
+        assertThat(forked.resolveText("Computed is {{steps.step_2.output.computed}}")).isEqualTo("Computed is 999");
+
+        // Prune step_2 for RETRY_STEP
+        forked.removeStep("step_2");
+        Map<String, Object> forkedSnapshot = forked.getSnapshot();
+        Map<?, ?> steps = (Map<?, ?>) forkedSnapshot.get("steps");
+        assertThat(steps.containsKey("step_1")).isTrue();
+        assertThat(steps.containsKey("step_2")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Time-Travel Replay & Checkpoint Fork: Resumes execution from step_2 with step_1 pre-seeded in StateTree")
+    void testAgentWorkflowTimeTravelForkExecution() {
+        List<PythonWorkerActivity.StepCheckpointRequest> checkpoints = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<String> executedSteps = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        PythonWorkerActivity mockActivity = new PythonWorkerActivity() {
+            @Override
+            public AgentPlan loadAgentPlan(String agentName, String environment) {
+                StepPlan s1 = new StepPlan("step_1", "FAST_CHEAP", null, List.of(), 0.0, null, "step_2");
+                StepPlan s2 = new StepPlan("step_2", "FAST_CHEAP", null, List.of(), 0.0, null, "step_3");
+                StepPlan s3 = new StepPlan("step_3", "FAST_CHEAP", null, List.of(), 0.0, null, "END");
+                return new AgentPlan(agentName, "1.0.0", "", List.of(s1, s2, s3), Map.of(), 10);
+            }
+
+            @Override
+            public StepExecutionResult executeModelStep(StepExecutionRequest request) {
+                executedSteps.add(request.stepId());
+                if ("step_1".equals(request.stepId())) {
+                    return new StepExecutionResult(true, "{\"step1\": \"done\"}", false, "", Map.of(), 10);
+                } else if ("step_2".equals(request.stepId())) {
+                    return new StepExecutionResult(true, "{\"step2\": \"done\"}", false, "", Map.of(), 15);
+                } else {
+                    return new StepExecutionResult(true, "Final pipeline complete with step 3", false, "", Map.of(), 20);
+                }
+            }
+
+            @Override
+            public ToolExecutionResult executeTool(ToolExecutionRequest request) {
+                return new ToolExecutionResult(true, "{}", "", 0L);
+            }
+
+            @Override
+            public void recordCheckpoint(StepCheckpointRequest request) {
+                checkpoints.add(request);
+            }
+        };
+
+        // 1. Initial run executing step_1, step_2, step_3
+        AgentWorkflowImpl workflow = new AgentWorkflowImpl(new HookExecutionEngine(), HooksConfig.empty(), mockActivity);
+        var result1 = workflow.runAgent("run-orig-1", "pipeline-agent", "Start pipeline", "dev", "u1", AgentWorkflow.ExecutionContext.root());
+        assertThat(result1.status()).isEqualTo("COMPLETED");
+        assertThat(executedSteps).containsExactly("step_1", "step_2", "step_3");
+        assertThat(checkpoints).hasSize(3);
+
+        // Capture step 1's snapshot
+        String step1SnapshotJson = checkpoints.getFirst().stateSnapshotJson();
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        Map<String, Object> snapshot;
+        try {
+            snapshot = mapper.readValue(step1SnapshotJson, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+
+        // 2. Time-Travel Fork: Fork at step_2, seeding step_1 output without re-executing step_1
+        executedSteps.clear();
+        checkpoints.clear();
+
+        AgentWorkflowImpl forkedWorkflow = new AgentWorkflowImpl(new HookExecutionEngine(), HooksConfig.empty(), mockActivity);
+        var forkContext = AgentWorkflow.ExecutionContext.forked("step_2", snapshot, "run-orig-1", "test-tok");
+        var forkResult = forkedWorkflow.runAgent("run-fork-2", "pipeline-agent", "Resuming pipeline", "dev", "u1", forkContext);
+
+        assertThat(forkResult.status()).isEqualTo("COMPLETED");
+        // Verify step_1 was completely skipped, step_2 and step_3 executed!
+        assertThat(executedSteps).containsExactly("step_2", "step_3");
+        assertThat(forkResult.finalOutput()).contains("Final pipeline complete with step 3");
+    }
 }

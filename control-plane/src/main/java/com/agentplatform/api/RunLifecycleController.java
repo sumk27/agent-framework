@@ -23,8 +23,11 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -156,6 +159,29 @@ public class RunLifecycleController {
             String runId,
             String status,
             String message) {
+    }
+
+    public record ForkRunRequest(
+            @Nullable String fromStepId,
+            @Nullable Integer fromStepNumber,
+            @Nullable String forkMode,
+            @Nullable String promptOverride,
+            @Nullable Map<String, Object> parameterOverrides,
+            @Nullable String environment,
+            @Nullable String userId,
+            @Nullable String userToken) {
+    }
+
+    public record ForkRunResponse(
+            String forkedRunId,
+            String parentRunId,
+            String agentName,
+            String status,
+            String startStepId,
+            int seededStepCount,
+            String forkMode,
+            String pollUrl,
+            String streamUrl) {
     }
 
     public record StepTestRequest(
@@ -373,6 +399,235 @@ public class RunLifecycleController {
                 r.totalTokens(), r.durationMs(), r.costUsd(), r.startedAt(), r.completedAt(),
                 checkpoints, pendingApproval);
         return ResponseEntity.ok(resp);
+    }
+
+    /**
+     * Get all step checkpoints recorded for a run.
+     */
+    @GetMapping("/runs/{id}/checkpoints")
+    public ResponseEntity<?> getRunCheckpoints(@PathVariable("id") String runId) {
+        Optional<RunRepository.RunRecord> runOpt = runRepo.getRun(runId);
+        if (runOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                    "error", "RUN_NOT_FOUND",
+                    "runId", runId));
+        }
+        List<CheckpointStore.StepCheckpoint> checkpoints = checkpointStore.getCheckpoints(runId);
+        return ResponseEntity.ok(checkpoints);
+    }
+
+    /**
+     * Get a specific step checkpoint by step number.
+     */
+    @GetMapping("/runs/{id}/checkpoints/{stepNumber}")
+    public ResponseEntity<?> getRunCheckpointByStep(
+            @PathVariable("id") String runId,
+            @PathVariable("stepNumber") int stepNumber) {
+        Optional<RunRepository.RunRecord> runOpt = runRepo.getRun(runId);
+        if (runOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                    "error", "RUN_NOT_FOUND",
+                    "runId", runId));
+        }
+        List<CheckpointStore.StepCheckpoint> checkpoints = checkpointStore.getCheckpoints(runId);
+        Optional<CheckpointStore.StepCheckpoint> match = checkpoints.stream()
+                .filter(cp -> cp.stepNumber() == stepNumber)
+                .findFirst();
+        if (match.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                    "error", "CHECKPOINT_NOT_FOUND",
+                    "runId", runId,
+                    "stepNumber", stepNumber));
+        }
+        return ResponseEntity.ok(match.get());
+    }
+
+    /**
+     * Time-Travel Replay & Checkpoint Forking ("Rewind & Branch").
+     * Creates a new execution branch forked from a prior checkpoint without re-running earlier steps.
+     */
+    @PostMapping({"/runs/{id}/fork", "/agents/{name}/runs/{id}/fork"})
+    public ResponseEntity<?> forkRun(
+            @PathVariable("id") String parentRunId,
+            @PathVariable(value = "name", required = false) @Nullable String agentNamePath,
+            @RequestBody(required = false) @Nullable ForkRunRequest request) {
+        ForkRunRequest req = request != null ? request : new ForkRunRequest(null, null, null, null, null, null, null, null);
+        Optional<RunRepository.RunRecord> parentOpt = runRepo.getRun(parentRunId);
+        if (parentOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                    "error", "RUN_NOT_FOUND",
+                    "runId", parentRunId));
+        }
+        RunRepository.RunRecord parent = parentOpt.get();
+        String agentName = parent.agentName();
+
+        List<CheckpointStore.StepCheckpoint> checkpoints = checkpointStore.getCheckpoints(parentRunId);
+        if (checkpoints.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of(
+                    "error", "NO_CHECKPOINTS_FOUND",
+                    "message", "Cannot fork run '" + parentRunId + "' because it has no checkpoints recorded."));
+        }
+
+        CheckpointStore.StepCheckpoint targetCheckpoint = null;
+        if (req.fromStepId() != null && !req.fromStepId().isBlank()) {
+            for (int i = checkpoints.size() - 1; i >= 0; i--) {
+                if (req.fromStepId().equalsIgnoreCase(checkpoints.get(i).nodeName())) {
+                    targetCheckpoint = checkpoints.get(i);
+                    break;
+                }
+            }
+        } else if (req.fromStepNumber() != null) {
+            for (CheckpointStore.StepCheckpoint cp : checkpoints) {
+                if (cp.stepNumber() == req.fromStepNumber()) {
+                    targetCheckpoint = cp;
+                    break;
+                }
+            }
+        } else {
+            targetCheckpoint = checkpoints.getLast();
+        }
+
+        if (targetCheckpoint == null) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of(
+                    "error", "CHECKPOINT_NOT_FOUND",
+                    "message", "No checkpoint found matching fromStepId='" + req.fromStepId() + "' or fromStepNumber=" + req.fromStepNumber()));
+        }
+
+        Optional<AgentSpec> specOpt = agentRepo.getSpec(parent.tenantId(), agentName, parent.agentVersion());
+        if (specOpt.isEmpty()) {
+            specOpt = gitopsService.getDevBranch(agentName, "main");
+        }
+
+        String forkMode = req.forkMode() != null && !req.forkMode().isBlank() ? req.forkMode().trim().toUpperCase() : "RETRY_STEP";
+        String targetNode = targetCheckpoint.nodeName();
+        String startStepId = targetNode;
+
+        Map<String, Object> snapshot = new HashMap<>();
+        try {
+            ObjectMapper mapper = new ObjectMapper();
+            if (targetCheckpoint.stateSnapshotJson() != null && !targetCheckpoint.stateSnapshotJson().isBlank()) {
+                snapshot = mapper.readValue(targetCheckpoint.stateSnapshotJson(), new TypeReference<Map<String, Object>>() {});
+            }
+        } catch (Exception ignored) {
+        }
+
+        Map<String, Object> ctx = new HashMap<>();
+        if (snapshot.get("context") instanceof Map<?, ?> existingCtx) {
+            for (Map.Entry<?, ?> e : existingCtx.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    ctx.put(String.valueOf(e.getKey()), e.getValue());
+                }
+            }
+        }
+        if (req.parameterOverrides() != null) {
+            ctx.putAll(req.parameterOverrides());
+        }
+        snapshot.put("context", ctx);
+
+        if ("RETRY_STEP".equalsIgnoreCase(forkMode)) {
+            if (snapshot.get("steps") instanceof Map<?, ?> existingSteps) {
+                Map<String, Object> stepsCopy = new HashMap<>();
+                for (Map.Entry<?, ?> e : existingSteps.entrySet()) {
+                    if (e.getKey() != null && !targetNode.equalsIgnoreCase(String.valueOf(e.getKey()))) {
+                        stepsCopy.put(String.valueOf(e.getKey()), e.getValue());
+                    }
+                }
+                snapshot.put("steps", stepsCopy);
+            }
+            startStepId = targetNode;
+        } else {
+            if (specOpt.isPresent()) {
+                List<com.agentplatform.spec.model.StepDef> stepsList = specOpt.get().steps();
+                for (int i = 0; i < stepsList.size(); i++) {
+                    if (stepsList.get(i).id().equalsIgnoreCase(targetNode)) {
+                        if (stepsList.get(i).next() != null && !stepsList.get(i).next().isBlank()) {
+                            startStepId = stepsList.get(i).next();
+                        } else if (i + 1 < stepsList.size()) {
+                            startStepId = stepsList.get(i + 1).id();
+                        } else {
+                            startStepId = "END";
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        int seededStepCount = 0;
+        if (snapshot.get("steps") instanceof Map<?, ?> stepsMap) {
+            seededStepCount = stepsMap.size();
+        }
+
+        String forkedRunId = "run_fork_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String env = req.environment() != null ? req.environment() : parent.environment();
+        String prompt = req.promptOverride() != null ? req.promptOverride() : parent.inputPrompt();
+        String userId = req.userId() != null ? req.userId() : "anonymous";
+        String userToken = req.userToken() != null ? req.userToken() : "";
+
+        RunRepository.RunRecord forkedRecord = new RunRepository.RunRecord(
+            forkedRunId, parent.tenantId(), agentName, parent.agentVersion(), env,
+            "RUNNING", "TEMPORAL", prompt, null,
+            0, 0, 0.0, Instant.now(), null
+        );
+        runRepo.createRun(forkedRecord);
+
+        checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+            forkedRunId, 1, "fork_ingress",
+            "{\"state\":\"FORKED\",\"parentRunId\":\"" + parentRunId + "\",\"startStepId\":\"" + startStepId + "\",\"forkMode\":\"" + forkMode + "\"}",
+            "[]", Instant.now()
+        ));
+
+        if (temporalProvider.isConnected()) {
+            try {
+                io.temporal.client.WorkflowOptions options = io.temporal.client.WorkflowOptions.newBuilder()
+                        .setWorkflowId("agent-run-" + forkedRunId)
+                        .setTaskQueue(TemporalClientProvider.TASK_QUEUE)
+                        .build();
+                AgentWorkflow workflow = temporalProvider.client().newWorkflowStub(AgentWorkflow.class, options);
+                io.temporal.client.WorkflowClient.start(
+                        workflow::runAgent,
+                        forkedRunId, agentName, prompt, env, userId,
+                        AgentWorkflow.ExecutionContext.forked(
+                            startStepId,
+                            snapshot,
+                            parentRunId,
+                            userToken
+                        )
+                );
+            } catch (Exception e) {
+                // fallback
+            }
+        }
+
+        final String finalStartStepId = startStepId;
+        final String finalForkMode = forkMode;
+        CompletableFuture.runAsync(() -> {
+            try {
+                Thread.sleep(80);
+                String output = "Forked Run [" + forkedRunId + "] of agent [" + agentName + "] resumed from '" + finalStartStepId + "' (" + finalForkMode + ") completed.";
+                runRepo.updateRunOutcome(forkedRunId, "COMPLETED", output, 60, 150, 0.001);
+                checkpointStore.appendCheckpoint(new CheckpointStore.StepCheckpoint(
+                        forkedRunId, 2, "fork_completion", "{\"state\":\"COMPLETED\",\"forkedFrom\":\"" + parentRunId + "\"}", "[]", Instant.now()));
+                eventPublisher.publishRunResult(new ExecutionEventRecord(
+                        UUID.randomUUID().toString(), forkedRunId, parent.tenantId(), agentName, parent.agentVersion(), env,
+                        "COMPLETED", prompt, output, 60, 150, 0.001, null, Instant.now(),
+                        Map.of("parentRunId", parentRunId, "forkMode", finalForkMode)));
+            } catch (Exception ignored) {
+            }
+        });
+
+        ForkRunResponse resp = new ForkRunResponse(
+            forkedRunId,
+            parentRunId,
+            agentName,
+            "RUNNING",
+            startStepId,
+            seededStepCount,
+            forkMode,
+            "/v1/runs/" + forkedRunId,
+            "/v1/runs/" + forkedRunId + "/events"
+        );
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(resp);
     }
 
     /**

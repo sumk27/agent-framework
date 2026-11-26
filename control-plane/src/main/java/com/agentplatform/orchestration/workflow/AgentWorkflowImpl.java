@@ -115,13 +115,25 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
         String currentPrompt = effectivePrompt;
         String finalOutput = "";
-        this.stateTree = new StateTree(runId, agentName, userId, userToken, null);
+        if (currentContext.initialSeedState() != null) {
+            this.stateTree = StateTree.fromSnapshot(currentContext.initialSeedState(), runId, null);
+        } else {
+            this.stateTree = new StateTree(runId, agentName, userId, userToken, null);
+        }
         if (currentContext.sharedMemoryMount() != null) {
             this.stateTree.setContextVariable("sharedMemoryMount", currentContext.sharedMemoryMount());
         }
 
         // 2. Execute DAG Steps with Step-Level Models, Tool Whitelisting, Subagents & Feedback Loops
-        PythonWorkerActivity.StepPlan currentStep = steps.getFirst();
+        PythonWorkerActivity.StepPlan currentStep;
+        if (currentContext.startStepId() != null && stepMap.containsKey(currentContext.startStepId())) {
+            currentStep = stepMap.get(currentContext.startStepId());
+            if (currentContext.forkedFromRunId() != null) {
+                currentPrompt = currentPrompt + "\n[Time-Travel Fork Resumed at step '" + currentStep.stepId() + "' from run '" + currentContext.forkedFromRunId() + "']";
+            }
+        } else {
+            currentStep = steps.getFirst();
+        }
         int stepExecutionIndex = 0;
         Map<String, Integer> stepRetryCounts = new HashMap<>();
 
@@ -144,10 +156,13 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                     currentStatus = "SUBAGENT_DEPTH_EXCEEDED";
                     if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
                         this.stateTree.recordStepFailure(currentStep.stepId(), depthErr);
+                        checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                         currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + depthErr;
                         currentStep = stepMap.get(currentStep.onError());
                         continue;
                     }
+                    this.stateTree.recordStepFailure(currentStep.stepId(), depthErr);
+                    checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                     return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, depthErr);
                 }
 
@@ -158,10 +173,13 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                     currentStatus = "SUBAGENT_CYCLE_DETECTED";
                     if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
                         this.stateTree.recordStepFailure(currentStep.stepId(), cycleErr);
+                        checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                         currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + cycleErr;
                         currentStep = stepMap.get(currentStep.onError());
                         continue;
                     }
+                    this.stateTree.recordStepFailure(currentStep.stepId(), cycleErr);
+                    checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                     return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, cycleErr);
                 }
 
@@ -172,10 +190,13 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                     currentStatus = "SUBAGENT_ACCESS_DENIED";
                     if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
                         this.stateTree.recordStepFailure(currentStep.stepId(), rbacErr);
+                        checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                         currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + rbacErr;
                         currentStep = stepMap.get(currentStep.onError());
                         continue;
                     }
+                    this.stateTree.recordStepFailure(currentStep.stepId(), rbacErr);
+                    checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                     return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, rbacErr);
                 }
 
@@ -207,15 +228,19 @@ public class AgentWorkflowImpl implements AgentWorkflow {
 
                     if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
                         this.stateTree.recordStepFailure(currentStep.stepId(), failReason);
+                        checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                         currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + failReason;
                         currentStep = stepMap.get(currentStep.onError());
                         continue;
                     }
+                    this.stateTree.recordStepFailure(currentStep.stepId(), failReason);
+                    checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                     return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, failReason);
                 }
 
                 stepOutput = childResult.finalOutput();
                 this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput, currentStep.historyMode());
+                checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                 finalOutput = stepOutput;
             } else if (currentStep.directTool() != null && !currentStep.directTool().isBlank()) {
                 // Direct Tool/API Step (Zero-LLM token cost & latency)
@@ -270,10 +295,15 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                     if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
                         if (this.stateTree != null) {
                             this.stateTree.recordStepFailure(currentStep.stepId(), err);
+                            checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                         }
                         currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + err;
                         currentStep = stepMap.get(currentStep.onError());
                         continue;
+                    }
+                    if (this.stateTree != null) {
+                        this.stateTree.recordStepFailure(currentStep.stepId(), err);
+                        checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                     }
                     return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, err);
                 }
@@ -283,6 +313,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                 stepOutput = virtualized.displayedOutput();
                 if (this.stateTree != null) {
                     this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput, currentStep.historyMode());
+                    checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                 }
                 finalOutput = stepOutput;
             } else {
@@ -320,12 +351,17 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                         if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
                             if (this.stateTree != null) {
                                 this.stateTree.recordStepFailure(currentStep.stepId(), err);
+                                checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                             }
                             currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + err;
                             currentStep = stepMap.get(currentStep.onError());
                             routedViaError = true;
                             stepOutput = "";
                             break;
+                        }
+                        if (this.stateTree != null) {
+                            this.stateTree.recordStepFailure(currentStep.stepId(), err);
+                            checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                         }
                         return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, err);
                     }
@@ -406,12 +442,17 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                             if (currentStep.onError() != null && stepMap.containsKey(currentStep.onError())) {
                                 if (this.stateTree != null) {
                                     this.stateTree.recordStepFailure(currentStep.stepId(), err);
+                                    checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                                 }
                                 currentPrompt = currentPrompt + "\n[Step " + currentStep.stepId() + " Error]: " + err;
                                 currentStep = stepMap.get(currentStep.onError());
                                 routedViaError = true;
                                 stepOutput = "";
                                 break;
+                            }
+                            if (this.stateTree != null) {
+                                this.stateTree.recordStepFailure(currentStep.stepId(), err);
+                                checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                             }
                             return new WorkflowExecutionResult(runId, "FAILED", null, totalTokensAccumulated, err);
                         }
@@ -442,6 +483,7 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                         finalOutput = stepOutput;
                         if (this.stateTree != null) {
                             this.stateTree.recordStepOutput(currentStep.stepId(), stepOutput, currentStep.historyMode());
+                            checkpointStep(runId, stepExecutionIndex, currentStep.stepId());
                         }
                         break;
                     }
@@ -591,6 +633,19 @@ public class AgentWorkflowImpl implements AgentWorkflow {
                 }
             }
             return isApproved != null;
+        }
+    }
+
+    private void checkpointStep(String runId, int stepIndex, String stepId) {
+        if (this.stateTree != null) {
+            try {
+                com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                String snapshotJson = mapper.writeValueAsString(this.stateTree.getSnapshot());
+                activity.recordCheckpoint(new PythonWorkerActivity.StepCheckpointRequest(
+                    runId, stepIndex, stepId, snapshotJson
+                ));
+            } catch (Exception ignored) {
+            }
         }
     }
 }

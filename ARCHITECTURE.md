@@ -284,6 +284,30 @@ To support complex multi-department workflows without monolithic agent bloat or 
     - `historyMode: "latest"` (default): `steps.<stepId>.output` returns the latest execution output, while `iterations` preserves an audit array of all previous attempts.
     - `historyMode: "append"`: `steps.<stepId>.output` accumulates all outputs into a chronological list.
 
+---
+
+## 14. Time-Travel Replay & Checkpoint Forking ("Rewind & Branch")
+
+In enterprise agent workflows spanning multiple steps (e.g. data fetching, categorization, calculation, synthesis, approval), restarting an execution from Step 1 on failure or prompt adjustment is prohibitively expensive (wasting tokens, incurring redundant API latency, and introducing non-deterministic drift).
+
+The platform implements **Time-Travel Replay & Checkpoint Forking ("Rewind & Branch")**:
+
+- **Continuous Step Checkpointing**:
+  - Every step transition (model reasoning, direct tool invocation, or child subagent) automatically snapshots the workflow state tree into the persistent `CheckpointStore`.
+  - Captures `stepNumber`, `nodeName`, and `stateSnapshotJson` (containing all historical step outputs, context variables, and execution iteration counts).
+
+- **Checkpoint Inspection APIs**:
+  - `GET /v1/runs/{id}/checkpoints`: Returns full chronological checkpoints for any run.
+  - `GET /v1/runs/{id}/checkpoints/{stepNumber}`: Returns the exact state snapshot at a specific step.
+
+- **Checkpoint Forking (`POST /v1/runs/{id}/fork`)**:
+  - Creates an isolated child run forked from any checkpoint without re-running prior steps.
+  - **`RETRY_STEP` Mode**: Prunes the target step's historical output from the snapshot, binds the state to the new forked run, and re-executes the target step with prompt or parameter overrides (e.g., retrying step 4 with higher temperature or extra instructions).
+  - **`RESUME_NEXT` Mode**: Preserves the target step's output and begins execution at the successor DAG step.
+  - **Deterministic State Re-hydration**: `StateTree.fromSnapshot()` re-hydrates all prior variables so templated expressions (`{{steps.step_1.output.id}}`) resolve immediately without incurring LLM token costs or external API calls for steps 1..3.
+  - **Full Provenance & Audit Trail**: The forked run documents `parentRunId`, `startStepId`, and `forkMode` in its initial `fork_ingress` checkpoint and Kafka result events.
+
+
 
 
 
